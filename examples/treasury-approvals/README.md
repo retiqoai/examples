@@ -4,6 +4,8 @@
 
 An accounts-payable agent proposes each supplier payment; Controls, Treasury and Vendor Compliance agents enforce the rules that protect the company. What they catch becomes shared knowledge: verified bank accounts, suppliers' discount terms, duplicate-invoice patterns, policy thresholds. Before run six the payables agent is replaced; the replacement inherits it all.
 
+**Why the shared state can be trusted.** Each agent owns the records it writes: only the payables agent can change a decision, and only a reviewer can change its own review or objection. Revising a decision creates a new version that needs fresh sign-offs. Every `PaymentRelease` carries the `decisionId` that authorized it, so any agent can trace an action back to who decided and why.
+
 ## Rules, and the lessons they leave behind
 
 | Reviewer | Rule it enforces | Example lesson recorded in RetiQo |

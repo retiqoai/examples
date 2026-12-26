@@ -10,23 +10,6 @@
 			],
 			"entities": [
 				{
-					"name": "RetiQoLease",
-					"attributes": [
-						{"name": "id"},
-						{"name": "app_id"},
-						{"name": "execution_id"},
-						{"name": "issued_to"},
-						{"name": "intent"},
-						{"name": "consensus_id"},
-						{"name": "scope_hash"},
-						{"name": "expires_at"},
-						{"name": "issued_at"},
-						{"name": "nonce"},
-						{"name": "version"},
-						{"name": "signature"}
-					]
-				},
-				{
 					"name": "Decision",
 					"attributes": [
 						{"name": "decisionId"},
@@ -98,18 +81,6 @@
 		{
 			"name": "InteractionRoot",
 			"interactions": [
-				{
-					"name": "RetiQoRequestLease",
-					"transport": "trusted",
-					"parameters": [
-						"app_id",
-						"execution_id",
-						"intent",
-						"consensus_id",
-						"requested_scope",
-						"issued_to"
-					]
-				},
 				{
 					"name": "DecisionProposed",
 					"parameters": [

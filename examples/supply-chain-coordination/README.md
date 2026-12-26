@@ -4,6 +4,8 @@
 
 When a shipment is delayed, a logistics agent proposes a recovery plan, usually air-freighting the pallets the customer needs first. Five reviewing agents enforce their rules. Each objection becomes a lesson in RetiQo, so the playbook for the next exception is already in place, and the customer's line waits less time on internal review. Before the fifth exception the logistics agent is replaced; the replacement inherits the playbook.
 
+**Why the shared state can be trusted.** Each agent owns the records it writes: only the logistics agent can change a decision, and only a reviewer can change its own review or objection. Revising a decision creates a new version that needs fresh sign-offs. Every `Shipment` carries the `decisionId` that authorized it, so any agent can trace an action back to who decided and why.
+
 ## Rules, and the lessons they leave behind
 
 | Reviewer | Rule it enforces | Example lesson recorded in RetiQo |

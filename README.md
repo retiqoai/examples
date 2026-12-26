@@ -4,11 +4,13 @@
 
 **Models think. State remembers.**
 
-These examples show RetiQo as institutional memory for AI agents, and the learning loop it makes possible.
+RetiQo is trusted shared state for multi-agent systems: typed objects that agents read and write, where the host enforces who owns each record and pushes every change to the agents that subscribe. These examples show one use of it: institutional memory for teams of agents, and the learning loop it makes possible.
 
 In each example, a proposing agent works through a series of real decisions (quarterly reorders, shipment exceptions, vendor selections, model releases, payment runs, option hedges) while reviewing agents enforce their departments' rules. Every objection becomes a **lesson** in RetiQo: the check to run next time and the facts it needs. Every later decision starts from all the lessons that apply. Knowledge compounds: a problem costs a review cycle once, then stops recurring. Partway through, the proposing agent is replaced by a new one; it catches up from the shared record, and the improvement does not reset.
 
-Each example then replays the same decisions **without** institutional memory, as a control.
+Each example then replays the same decisions **without** the shared record, as a control.
+
+The record can be trusted because no agent can rewrite another's: each decision, review, objection and lesson is owned by the agent that wrote it, and every operational record traces back to the decision that authorized it.
 
 ## Results
 
@@ -35,7 +37,7 @@ From the offline runs. The scenarios are illustrative: the cases and rules are s
 | [options-hedging](examples/options-hedging/) | Weekly option hedges on a trading desk | Delta sizing, event-volatility structures, illiquid expiries, restricted names and their proxies, proxy betas |
 | [performance-test](examples/performance-test/) | (benchmark) | How fast decision records reach other agents |
 
-## The shared memory model
+## The shared state model
 
 Every example uses the same record types, defined once in [`examples/common/ledger.py`](examples/common/ledger.py) and declared in each `schema.scd`:
 
@@ -88,7 +90,7 @@ Without `pipenv shell`, prefix commands with `pipenv run` (for example `pipenv r
 
 ### The RetiQo Python SDK
 
-The examples are built on the [RetiQo Python SDK](https://github.com/retiqoai/retiqo_sdk) (package `retiqo`), a separate library. It is published on [PyPI](https://pypi.org/project/retiqo/), and `pipenv install` installs it for you. It is needed even for offline runs, because the agents use its actor interface.
+The examples are built on the [RetiQo Python SDK](https://github.com/retiqoai/retiqo_sdk) (package `retiqo`), a separate library. It is published on [PyPI](https://pypi.org/project/retiqo/), and `pipenv install` installs it for you. The examples need version 0.2.0 or later: earlier versions can't provision agents. It is needed even for offline runs, because the agents use its actor interface.
 
 To add the SDK to your own project:
 
@@ -112,12 +114,12 @@ Offline runs need nothing else. To run the same examples on RetiQo infrastructur
    - **Agent Type:** Generic
 
    Create **8**. The largest example uses 7 agents at once, and agents are reused across examples and runs. Copy each agent's ID.
-4. **Optional: upload the schemas as contracts.** Open the application and add a contract per example, pasting that example's `schema.scd` as its State Channel Definition. An application holds up to 5 contracts, so this is optional: without a contract ID, the schema is sent when the execution is created.
+4. **Create a contract for each example you want to run.** Open the application and add a contract, pasting that example's `schema.scd` as its State Channel Definition, and copy its ID. An application holds up to 5 contracts.
 
 Then, in the repository:
 
 ```bash
-cp .env.example .env            # set RETIQO_HOST_URL and RETIQO_APP_ID
+cp .env.example .env            # set RETIQO_HOST_URL, RETIQO_APP_ID and the contract ID of each example you run
 mkdir -p .retiqo
 # one agent ID per line, from step 3
 printf '%s\n' <agent-id-1> <agent-id-2> ... <agent-id-8> > .retiqo/devices.txt
@@ -127,17 +129,15 @@ python examples/options-hedging/main.py      # no --offline
 
 The first time each agent is used, it is provisioned: it generates its own key pair and registers its address with the host, which moves it from Pending to Active. Its address and private key are saved to `.retiqo/credentials.json`, readable only by you, and reused on every later run. **Keep `.retiqo/` private.** It is git-ignored; never commit or share it. If you lose it, create new agents in the portal and replace the IDs in `devices.txt`.
 
-If you uploaded contracts, add their IDs to `.env` per example, for example `RETIQO_CONTRACT_ID_OPTIONS_HEDGING=<contract-id>` (see `.env.example`).
-
 ## Repository layout
 
 ```
 examples/
-  common/                  shared code: memory model, actor, runtime, offline simulation
+  common/                  shared code: shared state model, actor, runtime, offline simulation
   <example>/main.py        the flow
   <example>/schema.scd     State Channel Definition
   <example>/README.md      what the example shows
-tests/                     offline tests for the memory model, schemas and every example
+tests/                     offline tests for the shared state model, schemas and every example
 tools/sync_memory_schema.py  keeps the memory classes identical in every schema.scd
 ```
 

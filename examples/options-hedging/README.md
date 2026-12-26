@@ -4,6 +4,8 @@
 
 A trading agent protects a long equity position each week by buying put options. Compliance, Risk, Volatility and Execution agents enforce the desk's rules. What they catch becomes shared knowledge in RetiQo: how to size a hedge, what to do ahead of earnings, which names have unusable weekly options, which names are restricted and what to hedge them with, and at what beta. Before week five the trading agent is replaced by a new model; it inherits the desk's knowledge from the shared record.
 
+**Why the shared state can be trusted.** Each agent owns the records it writes: only the trading agent can change a decision, and only a reviewer can change its own review or objection. Revising a decision creates a new version that needs fresh sign-offs. Every `HedgeOrder` carries the `decisionId` that authorized it, so any agent can trace an action back to who decided and why.
+
 > Illustrative only. Tickers and companies are fictional, and the option model is deliberately simple (fixed deltas and premiums for a one-month 97% put and a 97/87 put spread). This demonstrates the learning loop; it is not trading advice.
 
 ## Rules, and the lessons they leave behind

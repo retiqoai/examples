@@ -142,7 +142,8 @@ async def run_loop(scenario: Scenario, example_dir: Path, offline: bool, use_mem
 async def _replace_proposer(session: ExecutionSession, scenario: Scenario, old: Agent, say, header, chat):
     name = f"{scenario.proposer.name}-v2"
     header(f"\n--- {old.name} is replaced by {name} (new model, no local context) ---")
-    new = await session.join(name, scenario.proposer.actor_type)
+    # The host accepts each actor type once, and the old agent leaves only after the handover
+    new = await session.join(name, scenario.proposer.actor_type + "V2")
     new.memory.log = lambda *_: None
     known = len(old.memory.ledger.lessons_by_id)
     await new.memory.wait_for(lambda ledger: len(ledger.lessons_by_id) >= known)

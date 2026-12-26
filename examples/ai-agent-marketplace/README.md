@@ -4,6 +4,8 @@
 
 An analytics team keeps buying work from AI agents on a marketplace: churn models, demand forecasts, ticket triage, contract review. A sourcing agent proposes the bid with the best benchmark; five reviewing agents enforce vendor-risk rules. What they teach accumulates: which providers are disqualified and why, which deployments satisfy data residency, what each job type may cost, and how providers actually performed against their claims. Before the fifth job the sourcing agent is replaced.
 
+**Why the shared state can be trusted.** Each agent owns the records it writes: only the sourcing agent can change a decision, and only a reviewer can change its own review or objection. Revising a decision creates a new version that needs fresh sign-offs. Every `ServiceAgreement` carries the `decisionId` that authorized it, so any agent can trace an action back to who decided and why.
+
 ## Rules, and the lessons they leave behind
 
 | Reviewer | Rule it enforces | Example lesson recorded in RetiQo |

@@ -49,11 +49,17 @@ class Settings:
         os.getenv("RETIQO_CREDENTIALS_FILE", str(REPO_ROOT / ".retiqo" / "credentials.json"))))
 
     def contract_id(self, example: str) -> str:
-        """Optional: the ID of a contract in the portal holding this example's schema.scd.
-        Set RETIQO_CONTRACT_ID_<EXAMPLE> (e.g. RETIQO_CONTRACT_ID_OPTIONS_HEDGING), or
-        RETIQO_CONTRACT_ID for all. When empty, the schema text is sent with the request."""
+        """The ID of a contract in the portal holding this example's schema.scd. The host loads
+        the schema from there."""
         key = "RETIQO_CONTRACT_ID_" + example.upper().replace("-", "_")
-        return os.getenv(key) or os.getenv("RETIQO_CONTRACT_ID", "")
+        contract_id = os.getenv(key, "")
+        if not contract_id:
+            raise SystemExit(
+                f"{key} is not set. Create a contract in the RetiQo portal, in your application, paste "
+                f"examples/{example}/schema.scd as its State Channel Definition, and put the contract's "
+                "ID in .env (see .env.example and the README), or run with --offline."
+            )
+        return contract_id
 
 
 def parse_args(description: str) -> argparse.Namespace:
@@ -98,8 +104,8 @@ class ExecutionSession:
             rti, transport, public_key = await self._connect_online(name)
 
         if not self._created:
-            source = self.settings.contract_id(self.example) or self.schema_text
-            await rti.create_state_channel_execution(self.execution_name, source)
+            await rti.create_state_channel_execution(
+                self.execution_name, self.schema_text if self.offline else self.settings.contract_id(self.example))
             self._created = True
 
         await rti.join_state_channel_execution(actor_type, self.execution_name, public_key, actor)

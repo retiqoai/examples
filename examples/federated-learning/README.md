@@ -4,6 +4,8 @@
 
 Three hospitals train a chest X-ray model together without sharing patient data. After each training round a coordinator agent proposes releasing the aggregated model; clinical validation, privacy and clinical governance agents enforce the release rules. Only metrics and decisions are written to RetiQo. Before round 15 the coordinator is replaced by a new agent, which inherits the release playbook.
 
+**Why the shared state can be trusted.** Each agent owns the records it writes: only the coordinator can change a decision, and only a reviewer can change its own review or objection. Revising a decision creates a new version that needs fresh sign-offs. Every `ModelRelease` carries the `decisionId` that authorized it, so any agent can trace an action back to who decided and why.
+
 ## Rules, and the lessons they leave behind
 
 | Reviewer | Rule it enforces | Example lesson recorded in RetiQo |
