@@ -102,7 +102,7 @@ Check the installed version with `pipenv graph` or `pip show retiqo`. The SDK's 
 
 ### Running against a RetiQo host
 
-> **The host only accepts agents that were provisioned in advance.** Every agent must first be created in the portal, in your application, with status **Pending**, and the application must be deployed to the instance host you connect to. The examples never create agents on the fly: they use the agent IDs you list in `.retiqo/devices.txt`, and stop with an explanation if there aren't enough.
+> **The host only accepts agents that were provisioned in advance.** Every agent must first be created in the portal, in your application, and the application must be deployed to the instance host you connect to. The examples never create agents on the fly: they use the enrollment tokens you list in `.retiqo/devices.txt`, and stop with an explanation if there aren't enough.
 
 Offline runs need nothing else. To run the same examples on RetiQo infrastructure you need access to a RetiQo instance host and its portal: the portal's web address, and the host's WebSocket URL (for example `wss://host.example.com/ws`). Then, in the portal:
 
@@ -113,7 +113,7 @@ Offline runs need nothing else. To run the same examples on RetiQo infrastructur
    - **Status:** Pending (RetiQo only activates agents in this state)
    - **Agent Type:** Generic
 
-   Create **8**. The largest example uses 7 agents at once, and agents are reused across examples and runs. Copy each agent's ID.
+   Create **8**. The largest example uses 7 agents at once, and agents are reused across examples and runs. Copy each agent's enrollment token: open the agent and choose *Create enrollment token*. It is shown once and works once, within 7 days.
 4. **Create a contract for each example you want to run.** Open the application and add a contract, pasting that example's `schema.scd` as its State Channel Definition, and copy its ID. An application holds up to 5 contracts.
 
 Then, in the repository:
@@ -121,13 +121,13 @@ Then, in the repository:
 ```bash
 cp .env.example .env            # set RETIQO_HOST_URL, RETIQO_APP_ID and the contract ID of each example you run
 mkdir -p .retiqo
-# one agent ID per line, from step 3
-printf '%s\n' <agent-id-1> <agent-id-2> ... <agent-id-8> > .retiqo/devices.txt
+# one enrollment token per line, from step 3
+printf '%s\n' <token-1> <token-2> ... <token-8> > .retiqo/devices.txt
 
 python examples/options-hedging/main.py      # no --offline
 ```
 
-The first time each agent is used, it is provisioned: it generates its own key pair and registers its address with the host, which moves it from Pending to Active. Its address and private key are saved to `.retiqo/credentials.json`, readable only by you, and reused on every later run. **Keep `.retiqo/` private.** It is git-ignored; never commit or share it. If you lose it, create new agents in the portal and replace the IDs in `devices.txt`.
+The first time each agent is used, it is provisioned: it generates its own key pair and registers its address with the host, which moves it from Pending to Active. Its address and private key are saved to `.retiqo/credentials.json`, readable only by you, and reused on every later run. **Keep `.retiqo/` private.** It is git-ignored; never commit or share it. If you lose it, create a new enrollment token for each agent in the portal and replace the lines in `devices.txt`.
 
 ## Repository layout
 

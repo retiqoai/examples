@@ -10,8 +10,8 @@ agents share an in-process LocalFederation so you can read and run the flow with
 Agent credentials (online only)
 -------------------------------
 The host only accepts agents that were provisioned in advance: each agent must first be
-created in the portal, in your application, with status "Pending".
-List their IDs, one per line, in `.retiqo/devices.txt` at the repository root. The first time
+created in the portal, in your application, and given an enrollment token on its page there.
+List the tokens, one per line, in `.retiqo/devices.txt` at the repository root. The first time
 an agent slot is used, its device is provisioned: it generates its own key pair and registers
 its address with the host. The address and private key are saved to `.retiqo/credentials.json`
 (git-ignored) and reused on every later run, so each device is provisioned only once.
@@ -152,20 +152,21 @@ class ExecutionSession:
                 "in .env (see .env.example and the README), or run with --offline."
             )
         device_id = self._device_for_next_slot(name)
+        agent_id = device_id.split(".")[0]  # an enrollment token is <agent id>.<secret>: never print it whole
         credentials = _load_json(self.settings.credentials_file)
         if device_id in credentials:
             address = credentials[device_id]["address"]
             private_key = bytes.fromhex(credentials[device_id]["private_key"])
         else:
-            print(f"[{name}] provisioning agent {device_id} (first use)")
+            print(f"[{name}] provisioning agent {agent_id} (first use)")
             try:
                 address, private_key = await provision_device(self.settings.host_url, self.settings.app_id, device_id)
             except Exception as exc:
                 raise SystemExit(
-                    f"Provisioning agent {device_id} failed: {exc}\n"
-                    "The host only accepts agents provisioned in advance. Check that this ID was created in "
-                    f"the portal in application {self.settings.app_id}, with status Pending (not already "
-                    "Active), and that the application is deployed to the host at "
+                    f"Provisioning agent {agent_id} failed: {exc}\n"
+                    f"The host only accepts agents created in advance. Check that {self.settings.devices_file} has the "
+                    "agent's enrollment token from the portal (it works once, within 7 days), that the agent is in "
+                    f"application {self.settings.app_id}, and that the application is deployed to the host at "
                     f"{self.settings.host_url}. An agent that is already Active can only be used with the "
                     "credentials saved when it was first provisioned."
                 ) from exc
@@ -190,9 +191,9 @@ class ExecutionSession:
                     if line.strip() and not line.strip().startswith("#")]
         if self._next_slot >= len(pool):
             raise SystemExit(
-                f"{name} needs agent #{self._next_slot + 1}, but {path} lists {len(pool)} agent ID(s). "
-                "Create more agents in the RetiQo portal (status: Pending, in your application) and add "
-                "their IDs to that file, one per line. See 'Running against a RetiQo host' in the README."
+                f"{name} needs agent #{self._next_slot + 1}, but {path} lists {len(pool)} agent(s). "
+                "Create more agents in the RetiQo portal (in your application) and add "
+                "their enrollment tokens to that file, one per line. See 'Running against a RetiQo host' in the README."
             )
         device_id = pool[self._next_slot]
         self._next_slot += 1
