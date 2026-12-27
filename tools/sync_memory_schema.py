@@ -54,6 +54,8 @@ def sync(schema_path: Path) -> bool:
 
 def main() -> None:
     for schema in sorted((ROOT / "examples").glob("*/schema.scd")):
+        if '"Lesson"' not in schema.read_text():
+            continue  # an example with records of its own
         print(f"{'updated' if sync(schema) else 'unchanged'}: {schema.relative_to(ROOT)}")
 
 

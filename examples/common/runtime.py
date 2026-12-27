@@ -82,7 +82,8 @@ class ExecutionSession:
     """Creates one execution and joins agents to it."""
 
     def __init__(self, example_dir: Path, execution_prefix: str, offline: bool,
-                 settings: Optional[Settings] = None) -> None:
+                 settings: Optional[Settings] = None, first_slot: int = 0) -> None:
+        """first_slot: where in devices.txt this execution's agents start, to run several at once."""
         self.example = example_dir.name
         self.schema_text = (example_dir / "schema.scd").read_text()
         self.execution_name = f"{execution_prefix}-{uuid.uuid4().hex[:8]}"
@@ -91,7 +92,7 @@ class ExecutionSession:
         self.agents: List[Agent] = []
         self._federation = LocalFederation() if offline else None
         self._created = False
-        self._next_slot = 0
+        self._next_slot = first_slot
 
     async def join(self, name: str, actor_type: str) -> Agent:
         """Connect a new agent, joining (and on first use creating) the execution."""
@@ -101,7 +102,7 @@ class ExecutionSession:
             rti = self._federation.connect()
             public_key = b""
         else:
-            rti, transport, public_key = await self._connect_online(name)
+            rti, transport, public_key = await self.connect(name)
 
         if not self._created:
             await rti.create_state_channel_execution(
@@ -118,16 +119,16 @@ class ExecutionSession:
 
     async def leave(self, agent: Agent) -> None:
         """Resign one agent. Records other agents already hold stay in their ledgers."""
-        await _resign(agent)
+        await resign(agent)
         if agent.transport is not None:
-            await _close_online(agent)
+            await close_online(agent)
         self.agents.remove(agent)
 
     async def close(self) -> None:
         """Resign every agent, destroy the execution, then disconnect."""
         remaining = list(self.agents)
         for agent in remaining:
-            await _resign(agent)
+            await resign(agent)
         if self._created:
             closer = self._federation.connect() if self.offline else (remaining[0].rti if remaining else None)
             if closer is not None:
@@ -137,10 +138,11 @@ class ExecutionSession:
                     print(f"destroy failed: {exc}")
         for agent in remaining:
             if agent.transport is not None:
-                await _close_online(agent)
+                await close_online(agent)
         self.agents.clear()
 
-    async def _connect_online(self, name: str):
+    async def connect(self, name: str):
+        """Connect the next agent of the pool to the host. Returns its RTI, its transport and its public key."""
         from retiqo import RTI
         from retiqo.crypto.ec_key import ECKey
         from retiqo.transport import WebSocketTransportProvider
@@ -213,7 +215,7 @@ def _save_json(path: Path, data: dict) -> None:
         pass
 
 
-async def _resign(agent: Agent) -> None:
+async def resign(agent: Agent) -> None:
     """Resign, releasing attributes if the agent still owns any.
     Resign actions: 4 = NO_ACTION, 1 = RELEASE_ATTRIBUTES, 3 = DELETE_OBJECTS_AND_RELEASE_ATTRIBUTES."""
     last_error = None
@@ -229,7 +231,7 @@ async def _resign(agent: Agent) -> None:
     print(f"[{agent.name}] resign failed: {last_error}")
 
 
-async def _close_online(agent: Agent) -> None:
+async def close_online(agent: Agent) -> None:
     from retiqo import RTI
     try:
         RTI.destroy_rti_surrogate(agent.rti)

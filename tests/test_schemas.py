@@ -17,7 +17,11 @@ def test_every_example_has_a_schema():
     assert examples == {p.parent.name for p in SCHEMAS}
 
 
-@pytest.mark.parametrize("schema_path", SCHEMAS, ids=lambda p: p.parent.name)
+# These have records of their own instead of the shared memory model
+OWN_MODEL = {"payment-run"}
+
+
+@pytest.mark.parametrize("schema_path", [p for p in SCHEMAS if p.parent.name not in OWN_MODEL], ids=lambda p: p.parent.name)
 def test_schema_declares_memory_model(schema_path):
     scd = json.loads(schema_path.read_text())
     object_root = next(e for e in scd["entities"] if e["name"] == "ObjectRoot")

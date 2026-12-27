@@ -36,10 +36,11 @@ From the offline runs. The scenarios are illustrative: the cases and rules are s
 | [treasury-approvals](examples/treasury-approvals/) | Weekly supplier payment runs | Verified bank changes, duplicate invoices, discount terms, dual approval, new-vendor W-9s |
 | [options-hedging](examples/options-hedging/) | Weekly option hedges on a trading desk | Delta sizing, event-volatility structures, illiquid expiries, restricted names and their proxies, proxy betas |
 | [performance-test](examples/performance-test/) | (benchmark) | How fast decision records reach other agents |
+| [payment-run](examples/payment-run/) | A month-end supplier payment run | Nothing: it tests a host. Leases, ownership, a crash and an attack, with a list of passed checks at the end |
 
 ## The shared state model
 
-Every example uses the same record types, defined once in [`examples/common/ledger.py`](examples/common/ledger.py) and declared in each `schema.scd`:
+Every example except payment-run uses the same record types, defined once in [`examples/common/ledger.py`](examples/common/ledger.py) and declared in each `schema.scd`:
 
 | Record | Written by | Holds |
 |---|---|---|
@@ -79,7 +80,7 @@ cd retiqo-examples
 pipenv install --dev    # creates the virtualenv, installs the SDK and pytest
 pipenv shell            # activates it; later commands in this repo assume you're inside
 
-# Run any example offline
+# Run an example offline (all but payment-run)
 python examples/enterprise-multi-agent/main.py --offline
 
 # Run the tests (offline, no host needed)
@@ -90,7 +91,7 @@ Without `pipenv shell`, prefix commands with `pipenv run` (for example `pipenv r
 
 ### The RetiQo Python SDK
 
-The examples are built on the [RetiQo Python SDK](https://github.com/retiqoai/retiqo_sdk) (package `retiqo`), a separate library. It is published on [PyPI](https://pypi.org/project/retiqo/), and `pipenv install` installs it for you. The examples need version 0.2.0 or later: earlier versions can't provision agents. It is needed even for offline runs, because the agents use its actor interface.
+The examples are built on the [RetiQo Python SDK](https://github.com/retiqoai/retiqo_sdk) (package `retiqo`), a separate library. It is published on [PyPI](https://pypi.org/project/retiqo/), and `pipenv install` installs it for you. The examples need version 0.4.1 or later: with earlier versions, agents that disconnect stay listed until the host gives up on them. It is needed even for offline runs, because the agents use its actor interface.
 
 To add the SDK to your own project:
 
@@ -113,7 +114,7 @@ Offline runs need nothing else. To run the same examples on RetiQo infrastructur
    - **Status:** Pending (RetiQo only activates agents in this state)
    - **Agent Type:** Generic
 
-   Create **8**. The largest example uses 7 agents at once, and agents are reused across examples and runs. Copy each agent's enrollment token: open the agent and choose *Create enrollment token*. It is shown once and works once, within 7 days.
+   Create **8**. The largest example uses 8 agents at once, and agents are reused across examples and runs. Copy each agent's enrollment token: open the agent and choose *Create enrollment token*. It is shown once and works once, within 7 days.
 4. **Create a contract for each example you want to run.** Open the application and add a contract, pasting that example's `schema.scd` as its State Channel Definition, and copy its ID. An application holds up to 5 contracts.
 
 Then, in the repository:

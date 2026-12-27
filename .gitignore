@@ -25,3 +25,10 @@ htmlcov/
 .vscode/
 .idea/
 .DS_Store
+
+# Never publish credentials
+.env
+.env.*
+!.env.example
+.retiqo/
+.pypirc
