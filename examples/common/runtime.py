@@ -37,6 +37,8 @@ try:
 except ImportError:  # python-dotenv is optional
     pass
 
+from retiqo.exceptions import ActorsCurrentlyJoined, StateChannelExecutionDoesNotExist
+
 from .actor import MemoryActor
 from .local import LocalFederation
 from .memory import InstitutionalMemory
@@ -44,6 +46,7 @@ from .memory import InstitutionalMemory
 
 _UUID = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+LOST_AGENT_SECONDS = 180  # by then a host has given up on an agent whose connection broke
 
 
 @dataclass
@@ -156,17 +159,50 @@ class ExecutionSession:
         remaining = list(self.agents)
         for agent in remaining:
             await resign(agent)
-        if self._created:
-            closer = self._federation.connect() if self.offline else (remaining[0].rti if remaining else None)
-            if closer is not None:
-                try:
-                    await closer.destroy_state_channel_execution(self.execution_name)
-                except Exception as exc:
-                    print(f"destroy failed: {exc}")
+        gone = not self._created
+        if self._created and self.offline:
+            gone = await self._destroy(self._federation.connect())
         for agent in remaining:
             if agent.transport is not None:
+                gone = gone or await self._destroy(agent.rti)
                 await close_online(agent)
+                self._free_slots.append(self._slot_of.pop(agent.name))
         self.agents.clear()
+        if not gone and not self.offline:
+            # Every connection broke. The host keeps the execution until somebody destroys it.
+            try:
+                rti, transport, _ = await self.connect("cleanup")
+                gone = await self._destroy(rti)
+                await close_online(Agent("cleanup", None, rti, None, transport))
+            except (Exception, SystemExit) as exc:
+                print(f"could not connect again to clean up: {exc}")
+            if not gone:
+                print(f"{self.execution_name} is still on the host. You can end it on the portal's Overview page.")
+
+    async def _destroy(self, rti) -> bool:
+        """Destroy the execution over this connection. False if that doesn't work.
+
+        The host refuses while agents are in it, and it counts one whose connection broke for two more minutes."""
+        deadline = time.monotonic() + LOST_AGENT_SECONDS
+        waiting = False
+        while True:
+            try:
+                await rti.destroy_state_channel_execution(self.execution_name)
+                return True
+            except StateChannelExecutionDoesNotExist:
+                return True
+            except ActorsCurrentlyJoined as exc:
+                if self.offline or time.monotonic() > deadline:
+                    print(f"destroy failed: {exc}")
+                    return False
+                if not waiting:
+                    print("Waiting for the host to give up on agents that lost their connection, up to "
+                          f"{LOST_AGENT_SECONDS // 60} minutes, to clean up.")
+                waiting = True
+                await asyncio.sleep(5)
+            except Exception as exc:
+                print(f"destroy failed: {exc}")
+                return False
 
     async def connect(self, name: str):
         """Connect the next agent of the pool to the host. Returns its RTI, its transport and its public key."""

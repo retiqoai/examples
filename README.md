@@ -141,7 +141,7 @@ printf '%s\n' <token-1> <token-2> ... <token-8> > .retiqo/devices.txt
 python examples/options-hedging/main.py      # no --offline
 ```
 
-An example takes one to four minutes, ends with a list of checks (`PASS`, `FAIL`, or `SKIP` if something could not be checked) and exits with 0 if none failed. `DEBUG=1` shows where a run broke off. To watch one, open the **Overview** page of the portal while it runs. The checks of the leases' signatures need a recent `cryptography` package: `pipenv install` brings it, otherwise use `pip install "retiqo[verify]"`.
+An example takes one to four minutes, ends with a list of checks (`PASS`, `FAIL`, or `SKIP` if something could not be checked) and exits with 0 if none failed. `DEBUG=1` shows where a run broke off. To watch one, open the **Overview** page of the portal while it runs. If its connection breaks, it waits up to three minutes for the host to give up on the lost agents and then removes its execution; whatever is left over can be ended on the same page, and the host removes it after 30 minutes without agents. The checks of the leases' signatures need a recent `cryptography` package: `pipenv install` brings it, otherwise use `pip install "retiqo[verify]"`.
 
 You can run several at once, with the same 8 agents: an agent can take part in several executions at the same time, and what it does in one can't be seen in another.
 
@@ -152,6 +152,17 @@ done; wait
 ```
 
 Each run takes longer that way. Run the performance test alone if you want to use its figures.
+
+### Soak test: an hour of work
+
+[`tools/soak.py`](tools/soak.py) shows whether a host stays correct, and as fast, over time. It repeats the examples for an hour, two at a time, and keeps one more execution open all along, in which records change five times a second and the readers are compared with the writer every minute.
+
+```bash
+python tools/soak.py --minutes 10   # a short one first
+python tools/soak.py                # one hour
+```
+
+It uses the same 8 agents and contracts, leaves out examples that have no contract ID in `.env`, and ends by itself with every execution closed. Ctrl-C ends it early in the same way. The summary and the log of each run are in `soak/<date>/`, and it exits with 0 if nothing failed. Don't update or restart the host meanwhile: a lost connection counts as a failure.
 
 The first time each agent is used, it is provisioned: it generates its own key pair and registers its address with the host, which moves it from Pending to Active. Its address and private key are saved to `.retiqo/credentials.json`, readable only by you, and reused on every later run. **Keep `.retiqo/` private.** It is git-ignored; never commit or share it. If you lose it, create a new enrollment token for each agent in the portal and replace the lines in `devices.txt`.
 
@@ -164,6 +175,7 @@ examples/
   <example>/schema.scd     State Channel Definition
   <example>/README.md      what the example shows
 tests/                     offline tests for the shared state model, schemas and every example
+tools/soak.py               repeats the examples against a host for an hour
 tools/sync_memory_schema.py  keeps the memory classes identical in every schema.scd
 ```
 
