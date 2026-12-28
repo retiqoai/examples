@@ -424,6 +424,9 @@ class Acting:
         if self.predecessor:
             old, records = self.predecessor
             await self.session.settle()
+            if scenario.swap_is_a_crash and not self.session.offline:
+                print(f"\nWaiting for the host to give up on {old.name}, which crashed. "
+                      "This takes up to two minutes, and nothing else happens meanwhile ...", flush=True)
             started = asyncio.get_running_loop().time()
             complete = await proposer.memory.taken_over(180)
             waited = asyncio.get_running_loop().time() - started

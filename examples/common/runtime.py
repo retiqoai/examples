@@ -315,6 +315,7 @@ async def close_online(agent: Agent) -> None:
 def main(run, description: str) -> None:
     """Run an example from the command line. Exits with 0 if all its checks passed."""
     offline = parse_args(description).offline
+    sys.stdout.reconfigure(line_buffering=True)  # so that a log file can be followed with tail -f
     try:
         sys.exit(0 if asyncio.run(run(offline))["ok"] else 1)
     except KeyboardInterrupt:
