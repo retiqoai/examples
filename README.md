@@ -60,7 +60,7 @@ A decision is approved only when every required role has reviewed its **current*
 
 Domain records (purchase orders, shipments, payments...) carry the `decisionId` that authorized them, so operational state always traces back to who decided and why.
 
-Records need somebody who looks after them: the host asks the owner of a record for its values when an agent joins, and it deletes what an agent owned alone when that agent disappears. So the agent that replaces another one takes over its records. Their author stays the same, and the host keeps note of it.
+Records need somebody who looks after them: an agent that joins gets the values of a record only while somebody owns it, and the host deletes what an agent owned alone when that agent disappears. So the agent that replaces another one takes over its records. Their author stays the same, and the host keeps note of it.
 
 ## From approval to action
 
