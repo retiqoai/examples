@@ -20,6 +20,7 @@ venv/
 .ruff_cache/
 .coverage
 htmlcov/
+*.log
 
 # Editors and OS
 .vscode/

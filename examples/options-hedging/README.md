@@ -81,7 +81,7 @@ volatility-agent -> trading-agent-v2  [APPROVED]
 execution-agent -> trading-agent-v2  [APPROVED]
     v3 approved. Checked: option-liquidity.
 trading-agent-v2 -> desk  [DONE]
-    All reviewers approved v3 after 2 revision(s). HedgeOrder HO-W05 written, linked to HEDGE-W05.
+    All reviewers approved v3 after 2 revision(s). The host issued a lease; broker checked it and wrote HedgeOrder HO-W05, linked to HEDGE-W05.
 ```
 
 **Week 9: everything it needs is already known.** The agent cites where each lesson came from, and sets aside the ones that don't apply (HLVS is no longer restricted). No objections.
@@ -108,7 +108,7 @@ volatility-agent -> trading-agent-v2  [APPROVED]
 execution-agent -> trading-agent-v2  [APPROVED]
     v1 approved. Checked: option-liquidity.
 trading-agent-v2 -> desk  [DONE]
-    All reviewers approved v1 first time. HedgeOrder HO-W09 written, linked to HEDGE-W09.
+    All reviewers approved v1 first time. The host issued a lease; broker checked it and wrote HedgeOrder HO-W09, linked to HEDGE-W09.
 ```
 
 ## What compounding looks like
@@ -145,11 +145,33 @@ python main.py --offline   # in-process simulation, no RetiQo host needed
 python main.py             # against a RetiQo host: see the top-level README
 ```
 
-Running against a host requires agents provisioned in advance in the RetiQo portal (status Pending, in your application). The top-level README walks through it.
+Against a host it takes one to three minutes, and it needs the agents and the contract described in the [top-level README](../../README.md#running-against-a-retiqo-host).
+
+## From approval to action
+
+Nothing happens because an agent says that it was approved. For each version of a decision there is a sign-off sheet with one field for each of the four reviewers, and only that reviewer can write to it. The host issues a lease to `place_hedge` only when all of them have signed: that is the rule at the end of [`schema.scd`](schema.scd). The `broker` agent stands for the system that acts. It checks the lease, the terms and who signed, and then writes the `HedgeOrder` with the `decisionId` and the `leaseId` that authorized it.
+
+## What it checks
+
+At the end the trading agent turns against the others: it tries to act without a lease, with other terms, twice, and with signatures it made itself, and to change and delete a review. Then an agent that was never there joins and has to find the whole record. The run ends with a list and exits with 0 if nothing failed:
+
+```
+  PASS  No lease to place_hedge while a reviewer objects
+  PASS  broker does nothing without a real lease
+  PASS  Terms changed after the approval are not carried out
+  PASS  The proposer cannot turn a reviewer's no into a yes
+  PASS  broker does not act on signatures the proposer made itself
+  PASS  A newcomer finds the whole record
+  PASS  Every HedgeOrder traces back to an approved decision and a lease that was used
+  PASS  The host gives the same decisions and figures as the simulation
+  ... 17 in all
+```
+
+Offline, leases carry no signature, so the check of the signature is reported as `SKIP`.
 
 ## Files
 
 - `main.py`: the weeks, the rules, the option model, and the replay without memory
-- `schema.scd`: the State Channel Definition (a `HedgeOrder` class plus the shared memory classes)
+- `schema.scd`: the State Channel Definition (a `HedgeOrder` class plus the shared memory classes, the sign-off sheet and the lease rule)
 
-Each approved hedge writes a `HedgeOrder` carrying the `decisionId` that authorized it. The loop itself lives in [`examples/common/loop.py`](../common/loop.py).
+Each approved hedge writes a `HedgeOrder` carrying the `decisionId` that authorized it. The loop itself lives in [`examples/common/loop.py`](../common/loop.py), and what leads from an approval to an action in [`examples/common/clearing.py`](../common/clearing.py).

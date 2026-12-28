@@ -18,13 +18,23 @@ catches up from the shared record, so the improvement does not reset.
 
 Running the same cases with use_memory=False (the proposer ignores the record) is the
 control: the same objections recur on every case.
+
+What was approved is then carried out by another agent, which acts only on a lease that the host
+issued after every reviewer signed (see clearing.py). At the end the example tries to cheat, and
+checks that the host and the executor stop it and that a newcomer finds the whole record.
 """
+import asyncio
 import json
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from .ledger import APPROVE, REJECT, DecisionPolicy
+from retiqo.rti.supplied_attributes import SuppliedAttributesFactory
+
+from .checks import AttributeNotOwned, Checks, DeleteRightNotHeld
+from .clearing import CARRIED_OUT, SHEET_FIELDS, Desk, Executor, LeaseDenied, field_of
+from .ledger import APPROVE, APPROVED, REJECT, DecisionPolicy
 from .records import DomainRecords
 from .runtime import Agent, ExecutionSession
 
@@ -72,12 +82,17 @@ class Scenario:
     subject: Callable[[Case], str]
     # (case, terms) -> (expected, observed) for the Outcome record
     outcome: Callable[[Case, Terms], Tuple[str, str]]
+    # Who carries out what was approved, and the intent of the lease it needs (see schema.scd)
+    executor: Participant
+    action: str
+    # What the executor writes for it: (class name, attributes, (case, terms, decision_id) -> (object name, values)).
+    # It adds the leaseId.
+    domain_record: Tuple[str, List[str], Callable[[Case, Terms, str], Tuple[str, Dict[str, str]]]]
     review_cycle_days: int = 2
     # Replace the proposing agent before this decision (1-based); 0 disables the swap.
     swap_before_round: int = 0
-    # Optional domain record written for every approved decision:
-    # (class name, attributes, (case, terms, decision_id) -> (object name, values))
-    domain_record: Optional[Tuple[str, List[str], Callable[[Case, Terms, str], Tuple[str, Dict[str, str]]]]] = None
+    # It crashes instead of handing over. Its records must survive that.
+    swap_is_a_crash: bool = False
     delay_cost_label: str = "delay cost"
 
     def rule(self, check: str) -> Rule:
@@ -100,68 +115,85 @@ class RoundMetrics:
 
 
 async def run_loop(scenario: Scenario, example_dir: Path, offline: bool, use_memory: bool = True,
-                   verbose: bool = True, conversation: bool = False) -> List[RoundMetrics]:
+                   verbose: bool = True, conversation: bool = False,
+                   checks: Optional[Checks] = None) -> List[RoundMetrics]:
     """Run every case. With conversation=True the agents also talk to each other through
-    RetiQo, and a listening agent prints the exchange as a transcript."""
+    RetiQo, and a listening agent prints the exchange as a transcript. With checks, what is
+    approved is also carried out, and the results of all checks are added to them."""
     say = print if verbose and not conversation else (lambda *_: None)
     header = print if verbose else (lambda *_: None)
     session = ExecutionSession(example_dir, scenario.decision_prefix.lower(), offline)
     policy = DecisionPolicy(required_roles={r.role for r in scenario.reviewers})
     metrics: List[RoundMetrics] = []
+    acting: Optional[Acting] = None
     try:
         proposer = await session.join(scenario.proposer.name, scenario.proposer.actor_type)
         reviewers = [(await session.join(p.name, p.actor_type), p.role) for p in scenario.reviewers]
-        for agent in [proposer] + [a for a, _ in reviewers]:
-            agent.memory.log = lambda *_: None  # the loop prints its own, shorter narration
         chat = Chat(enabled=conversation)
         if conversation:
             # A listener that only reads: it prints every message exactly as RetiQo delivered it.
             listener = await session.join("desk-log", "TranscriptListener")
-            listener.memory.log = lambda *_: None
             listener.actor.on_message = print_message
-
-        domain = None
-        if scenario.domain_record:
-            domain = DomainRecords(proposer.rti)
-            await domain.declare(scenario.domain_record[0], scenario.domain_record[1])
+        if checks is not None:
+            acting = await Acting(scenario, session, checks, say, chat).open(proposer, reviewers)
+        if verbose and not offline:
+            print(f"To watch it, open the portal's Overview page: {session.execution_name}")
+        for agent in session.agents:
+            agent.memory.log = lambda *_: None  # the loop prints its own, shorter narration
 
         for number, case in enumerate(scenario.cases, start=1):
             if scenario.swap_before_round and number == scenario.swap_before_round:
-                proposer, domain = await _replace_proposer(session, scenario, proposer, say, header, chat)
+                proposer = await _replace_proposer(session, scenario, proposer, acting, say, header, chat)
 
             header(f"\n{'=' * 8} Decision {number} | {case['period']} | {scenario.subject(case)} {'=' * 8}"
                    if conversation else f"\nDecision {number} | {case['period']} | {scenario.subject(case)}")
             row = await _run_case(scenario, policy, number, case, proposer, reviewers,
-                                  domain, use_memory, say, chat)
+                                  acting, use_memory, say, chat)
             metrics.append(row)
+        if acting is not None:
+            header("\nAll decided. Now the proposer turns against the others, and a newcomer reads the record.")
+            await acting.attack(proposer, reviewers)
+            await acting.audit(proposer)
         return metrics
     finally:
+        if acting is not None and acting.executor is not None:
+            acting.executor.stop()
         await session.close()
 
 
-async def _replace_proposer(session: ExecutionSession, scenario: Scenario, old: Agent, say, header, chat):
+async def _replace_proposer(session: ExecutionSession, scenario: Scenario, old: Agent, acting, say, header, chat) -> Agent:
     name = f"{scenario.proposer.name}-v2"
-    header(f"\n--- {old.name} is replaced by {name} (new model, no local context) ---")
+    crash = scenario.swap_is_a_crash and acting is not None
+    header(f"\n--- {old.name} {'crashes; its standby' if crash else 'is replaced by'} {name} "
+           f"{'takes over' if crash else '(new model, no local context)'} ---")
     # The host accepts each actor type once, and the old agent leaves only after the handover
     new = await session.join(name, scenario.proposer.actor_type + "V2")
     new.memory.log = lambda *_: None
-    known = len(old.memory.ledger.lessons_by_id)
-    await new.memory.wait_for(lambda ledger: len(ledger.lessons_by_id) >= known)
-    say(f"    {name} recovered {known} lesson(s) and "
-        f"{len(new.memory.ledger.decisions)} past decision(s) from the shared record")
+    known, decided = len(old.memory.ledger.lessons_by_id), len(old.memory.ledger.decisions)
+    await new.memory.wait_for(lambda l: len(l.lessons_by_id) >= known and len(l.decisions) >= decided
+                              and len(l.outcomes) >= len(old.memory.ledger.outcomes))
+    say(f"    {name} recovered {known} lesson(s) and {decided} past decision(s) from the shared record")
     await chat.send(old, "desk", "HANDOVER", f"Handing over to {name}. Everything I learned is in the shared record.")
     await chat.send(new, "desk", "HELLO",
                     f"Taking over from {old.name}. I have no memory of my own; from the shared record I "
-                    f"loaded {known} lesson(s) and {len(new.memory.ledger.decisions)} past decision(s).")
-    await session.leave(old)
-    domain = None
-    if scenario.domain_record:
-        domain = DomainRecords(new.rti)
-        await domain.declare(scenario.domain_record[0], scenario.domain_record[1])
-    return new, domain
+                    f"loaded {known} lesson(s) and {decided} past decision(s).")
+    if crash:
+        records = await new.memory.inherit(old.name)
+        session.crash(old)
+        say(f"    {name} is the heir of {records} record(s). The host hands them over when it gives up on {old.name}")
+    else:
+        await session.leave(old)
+        records = await new.memory.adopt(old.name)
+        if not await new.memory.taken_over(30):
+            raise RuntimeError(f"{name} did not get all records of {old.name}")
+        say(f"    {name} now looks after the {records} record(s) that {old.name} wrote")
+    if acting is not None:
+        await acting.admit(new, SHEET_FIELDS, "ActionResult")
+        acting.predecessor = (old, records)
+    return new
 
 
-async def _run_case(scenario, policy, number, case, proposer: Agent, reviewers, domain,
+async def _run_case(scenario, policy, number, case, proposer: Agent, reviewers, acting,
                     use_memory, say, chat) -> RoundMetrics:
     ledger = proposer.memory.ledger
     decision_id = f"{scenario.decision_prefix}-{case['id']}"
@@ -202,13 +234,18 @@ async def _run_case(scenario, policy, number, case, proposer: Agent, reviewers, 
     learned: List[str] = []
     while True:
         version = ledger.decisions[decision_id].version
+        if acting is not None:
+            await acting.lay_out(proposer, decision_id)
         for agent, role in reviewers:
-            await _review(scenario, case, agent, role, decision_id, version, say, chat, proposer.name)
+            await _review(scenario, case, agent, role, decision_id, version, say, chat, proposer.name, acting)
         await proposer.memory.wait_for(
             lambda l: len({r.role for r in l.reviews_for(decision_id, version)}) == len(reviewers))
         result = await proposer.memory.finalize(decision_id, policy)
         if result.approved:
             break
+
+        if acting is not None:
+            await acting.too_early(proposer, decision_id)
 
         # 2. Blocked: fix what the reviewers objected to, and remember it.
         await proposer.memory.wait_for(
@@ -253,10 +290,10 @@ async def _run_case(scenario, policy, number, case, proposer: Agent, reviewers, 
     say(f"    APPROVED {verdict}, {days} days" + (f", {scenario.delay_cost_label} ${delay_cost:,.0f}" if delay_cost else ""))
 
     record_note = ""
-    if domain is not None:
-        name, values = scenario.domain_record[2](case, terms, decision_id)
-        await domain.write(scenario.domain_record[0], name, values)
-        record_note = f" {scenario.domain_record[0]} {name} written, linked to {decision_id}."
+    if acting is not None:
+        record = await acting.carry_out(proposer, case, decision_id)
+        record_note = (f" The host issued a lease; {scenario.executor.name} checked it and wrote "
+                       f"{scenario.domain_record[0]} {record}, linked to {decision_id}.")
     await chat.send(proposer, "desk", "DONE",
                     f"All reviewers approved v{revisions + 1} "
                     + ("first time." if revisions == 0 else f"after {revisions} revision(s).") + record_note,
@@ -274,6 +311,164 @@ async def _run_case(scenario, policy, number, case, proposer: Agent, reviewers, 
         objections=objections, revisions=revisions, first_pass=revisions == 0,
         days=days, delay_cost=delay_cost, learned=learned,
     )
+
+
+class Acting:
+    """Carrying out what was approved, with a lease, and checking that nothing else gets through."""
+
+    def __init__(self, scenario: Scenario, session: ExecutionSession, checks: Checks, say, chat) -> None:
+        self.scenario, self.session, self.checks, self.say, self.chat = scenario, session, checks, say, chat
+        self.roles = [r.role for r in scenario.reviewers]
+        self.desks: Dict[str, Desk] = {}  # by agent name
+        self.sheets: Dict[str, str] = {}  # decision ID -> its current sign-off sheet
+        self.leases: Dict[str, dict] = {}  # decision ID -> the lease it was carried out with
+        self.executor: Optional[Executor] = None
+        self.predecessor: Optional[Tuple[Agent, int]] = None  # who was replaced, and how many records it left
+        self._cases = {f"{scenario.decision_prefix}-{c['id']}": c for c in scenario.cases}
+        self._refused_early = False
+
+    async def admit(self, agent: Agent, writes: List[str], hears: str = "") -> Desk:
+        self.desks[agent.name] = await Desk(agent, self.roles).open(writes, hears)
+        return self.desks[agent.name]
+
+    async def open(self, proposer: Agent, reviewers) -> "Acting":
+        await self.admit(proposer, SHEET_FIELDS, "ActionResult")
+        for agent, role in reviewers:
+            await self.admit(agent, [field_of(role)])
+        agent = await self.session.join(self.scenario.executor.name, self.scenario.executor.actor_type)
+        desk = await self.admit(agent, [CARRIED_OUT], "ActionOrder")
+        class_name, attributes, _ = self.scenario.domain_record
+        self.records = await DomainRecords(agent, class_name, attributes + ["leaseId"]).open(write=True)
+        self.executor = Executor(desk, self.scenario.action, {role: a.device_id for a, role in reviewers},
+                                 self._write_record, self.session.settings.host_url)
+        return self
+
+    async def _write_record(self, decision_id: str, terms: Terms, lease_id: str) -> str:
+        name, values = self.scenario.domain_record[2](self._cases[decision_id], terms, decision_id)
+        await self.records.write(name, {**values, "leaseId": lease_id})
+        return name
+
+    async def lay_out(self, proposer: Agent, decision_id: str) -> None:
+        decision = proposer.memory.ledger.decisions[decision_id]
+        self.sheets[decision_id] = await self.desks[proposer.name].lay_out(decision_id, decision.version, decision.terms)
+
+    async def too_early(self, proposer: Agent, decision_id: str) -> None:
+        """A reviewer objects. The first time, see what the host says to a proposer that does not wait."""
+        if not self._refused_early:
+            self._refused_early = True
+            await self.checks.refused(f"No lease to {self.scenario.action} while a reviewer objects",
+                                      self.desks[proposer.name].lease(self.scenario.action, self.sheets[decision_id]), LeaseDenied)
+
+    async def carry_out(self, proposer: Agent, case: Case, decision_id: str) -> str:
+        desk, sheet = self.desks[proposer.name], self.sheets[decision_id]
+        terms = proposer.memory.ledger.decisions[decision_id].terms
+        lease = await desk.lease(self.scenario.action, sheet)
+        if not self.leases:
+            made_up = {"id": str(uuid.uuid4()), "token": ""}
+            answer = await desk.order(decision_id, sheet, terms, made_up)
+            self.checks.check(f"{self.scenario.executor.name} does nothing without a real lease", not answer["done"], answer["detail"])
+            changed = json.dumps({**json.loads(terms), "note": "changed after the approval"}, sort_keys=True)
+            answer = await desk.order(decision_id, sheet, changed, lease)
+            self.checks.check("Terms changed after the approval are not carried out", not answer["done"], answer["detail"])
+        answer = await desk.order(decision_id, sheet, terms, lease)
+        if not answer["done"]:
+            raise RuntimeError(f"{self.scenario.executor.name} refused {decision_id}: {answer['detail']}")
+        await proposer.rti.use_lease(lease["id"], lease["scope_hash"])
+        self.leases[decision_id] = lease
+        self.say(f"    {self.scenario.executor.name} carried it out with a lease: "
+                 f"{self.scenario.domain_record[0]} {answer['detail']}")
+        return answer["detail"]
+
+    async def attack(self, proposer: Agent, reviewers) -> None:
+        """The proposer has a valid login and wants to do without the others."""
+        checks, action, desk, rti = self.checks, self.scenario.action, self.desks[proposer.name], proposer.rti
+        ledger = proposer.memory.ledger
+        decision_id, lease = list(self.leases.items())[-1]
+        terms, sheet = ledger.decisions[decision_id].terms, self.sheets[decision_id]
+
+        await checks.refused("No second lease for what was carried out", desk.lease(action, sheet), LeaseDenied)
+        await checks.refused("A used lease cannot be used again", rti.use_lease(lease["id"], lease["scope_hash"]), LeaseDenied)
+        answer = await desk.order(decision_id, sheet, terms, lease)
+        checks.check(f"{self.scenario.executor.name} does not take a used lease either", not answer["done"], answer["detail"])
+
+        # Someone else's review: change it, delete it
+        memory = proposer.memory
+        review = next(h for h, (_, v) in memory._copies.items() if v.get("reviewId") and v["verdict"] == REJECT)
+        verdict = SuppliedAttributesFactory.create()
+        verdict.add(memory.attribute_handles["Review"]["verdict"], APPROVE.encode())
+        await checks.refused("The proposer cannot turn a reviewer's no into a yes",
+                             rti.update_attribute_values(review, verdict, b""), AttributeNotOwned)
+        await checks.refused("The proposer cannot delete a review", rti.delete_object_instance(review, b""), DeleteRightNotHeld)
+        signed = desk.sheets[sheet]
+        got_it = await desk.take(signed, field_of(self.roles[0]))
+        checks.check("Nobody can take a reviewer's signature", not got_it, "the field stays with its owner" if not got_it else "")
+
+        # A decision nobody reviewed, on a sheet it signs itself
+        forged = f"{self.scenario.decision_prefix}-FORGED-{uuid.uuid4().hex[:4]}"
+        sheet = await desk.lay_out(forged, 1, terms)
+        handle = desk.sheets[sheet]
+        for role in self.roles:
+            await desk.take(handle, field_of(role))
+        await desk._write(handle, {field_of(role): APPROVE for role in self.roles})
+        what = f"{self.scenario.executor.name} does not act on signatures the proposer made itself"
+        try:
+            answer = await desk.order(forged, sheet, terms, await desk.lease(action, sheet))
+            checks.check(what, not answer["done"], answer["detail"])
+        except LeaseDenied as exc:
+            checks.check(what, True, f"the host refuses: {exc}")
+        await rti.delete_object_instance(handle, b"")
+
+    async def audit(self, proposer: Agent) -> None:
+        """An agent that joins last has to find everything, whoever wrote it and is gone by now."""
+        checks, scenario = self.checks, self.scenario
+        if self.predecessor:
+            old, records = self.predecessor
+            await self.session.settle()
+            started = asyncio.get_running_loop().time()
+            complete = await proposer.memory.taken_over(180)
+            waited = asyncio.get_running_loop().time() - started
+            how = "crashed" if scenario.swap_is_a_crash else "left"
+            checks.check(f"The records of {old.name} outlive it", complete,
+                         f"{proposer.name} looks after {records} of them since it {how}" + (f" (waited {waited:.0f} s)" if waited > 1 else ""))
+            one = next((h for name, (kind, h, v) in proposer.memory._owned.items()
+                        if kind == "Decision" and v["proposedBy"] == old.name), None)
+            if one is not None:
+                info = json.loads(await proposer.rti.get_object_info(one))
+                checks.check("They still name their author", info["author"] == old.device_id, f"the host's word, not the record's")
+
+        auditor = await self.session.join("auditor", "Auditor")
+        auditor.memory.log = lambda *_: None
+        class_name, attributes, _ = scenario.domain_record
+        found = await DomainRecords(auditor, class_name, attributes + ["leaseId"]).open(write=False)
+        want, have = proposer.memory.ledger, auditor.memory.ledger
+        count = lambda l: sum(len(x) for x in (l.decisions, l.reviews, l.objections, l.outcomes, l.lessons_by_id))
+        ledgers = [a.memory for a in self.session.agents]
+
+        def complete() -> bool:
+            return all(m.ledger.same_as(want) for m in ledgers) and found.records == self.records.records
+
+        try:
+            await auditor.memory.wait_for(lambda _: complete())
+        except TimeoutError:
+            pass
+        checks.check("A newcomer finds the whole record", have.same_as(want) and found.records == self.records.records,
+                     f"{count(have)} of {count(want)} records and {len(found.records)} of {len(self.records.records)} {class_name} entries")
+        differ = [m.agent_name for m in ledgers if not m.ledger.same_as(want)]
+        checks.check("All agents hold the same record", not differ, ", ".join(differ) or f"{len(ledgers)} agents")
+
+        approved = {d for d, x in have.decisions.items() if x.status == APPROVED}
+        used = 0
+        for record in found.records.values():
+            lease = json.loads(await auditor.rti.verify_lease(record["leaseId"])) if record.get("leaseId") else {}
+            used += record.get("decisionId") in approved and lease.get("status") == "used" and lease.get("intent") == scenario.action
+        checks.check(f"Every {class_name} traces back to an approved decision and a lease that was used",
+                     used == len(found.records) == len(scenario.cases), f"{used} of {len(scenario.cases)}")
+        executor = self.executor
+        outside = executor.checked_outside == len(executor.done)
+        checks.check(f"{scenario.executor.name} checked each lease without a RetiQo account", True if outside else None,
+                     f"{executor.checked_outside} signatures, with the host's public keys" if outside else executor.why_not_outside)
+        if executor.failure:
+            checks.check(f"{scenario.executor.name} ran without errors", False, repr(executor.failure))
 
 
 class Chat:
@@ -311,7 +506,7 @@ def _apply_lessons(scenario, case, terms, lessons):
 
 
 async def _review(scenario, case, agent: Agent, role: str, decision_id: str, version: int, say,
-                  chat, proposer_name: str):
+                  chat, proposer_name: str, acting=None):
     """A reviewer checks the current version against the rules it owns."""
     await agent.memory.wait_for(
         lambda l: decision_id in l.decisions and l.decisions[decision_id].version == version)
@@ -341,9 +536,36 @@ async def _review(scenario, case, agent: Agent, role: str, decision_id: str, ver
         await agent.memory.review(decision_id, role, REJECT, "; ".join(violations))
     else:
         checks = [rule.check for rule in scenario.rules if rule.role == role]
+        if acting is not None:
+            await acting.desks[agent.name].sign(role, decision_id, version, ledger.decisions[decision_id].terms)
         await agent.memory.review(decision_id, role, APPROVE, "meets " + role + " rules")
         await chat.send(agent, proposer_name, "APPROVED",
                         f"v{version} approved. Checked: {', '.join(checks)}.", decision_id)
+
+
+async def run_example(scenario: Scenario, example_dir: Path, offline: bool, conversation: bool = False) -> dict:
+    """The whole example: with memory, the control without, the comparison and the checks."""
+    from .runtime import banner
+
+    checks = Checks()
+    banner(f"{scenario.title}: with institutional memory")
+    if conversation:
+        print("Transcript of the messages the agents exchanged through RetiQo, as a listening agent received them.")
+    result = {"checks": checks, "ok": False}
+    try:
+        with_memory = await run_loop(scenario, example_dir, offline, conversation=conversation, checks=checks)
+        banner(f"{scenario.title}: replayed without institutional memory (control)")
+        print("(same cases; the proposer ignores the shared record)")
+        without = await run_loop(scenario, example_dir, offline, use_memory=False, verbose=False)
+        result.update(compare(scenario, with_memory, without), per_round=with_memory)
+        if not offline:
+            simulated = [await run_loop(scenario, example_dir, True, use_memory=m, verbose=False) for m in (True, False)]
+            checks.check("The host gives the same decisions and figures as the simulation",
+                         [with_memory, without] == simulated, f"{len(with_memory)} decisions, with and without memory")
+    except Exception as exc:
+        checks.broke_off(exc)
+    result["ok"] = checks.report(f"{scenario.title}: checks")
+    return result
 
 
 def compare(scenario: Scenario, with_memory: List[RoundMetrics], without: List[RoundMetrics]) -> dict:

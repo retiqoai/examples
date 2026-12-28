@@ -1,6 +1,6 @@
 {
 	"name": "AgentMarketplaceMemory",
-	"version": "2.0",
+	"version": "3.0",
 	"spaces": [],
 	"entities": [
 		{
@@ -17,7 +17,22 @@
 						{"name": "provider"},
 						{"name": "serviceType"},
 						{"name": "price"},
-						{"name": "status"}
+						{"name": "status"},
+						{"name": "leaseId"}
+					]
+				},
+				{
+					"name": "SignOff",
+					"attributes": [
+						{"name": "decisionId"},
+						{"name": "version"},
+						{"name": "terms"},
+						{"name": "governance"},
+						{"name": "security"},
+						{"name": "analyticsLead"},
+						{"name": "procurement"},
+						{"name": "legal"},
+						{"name": "carriedOut"}
 					]
 				},
 				{
@@ -146,8 +161,59 @@
 						"kind",
 						"text"
 					]
+				},
+				{
+					"name": "ActionOrder",
+					"parameters": [
+						"decisionId",
+						"signOff",
+						"terms",
+						"leaseId",
+						"leaseToken"
+					]
+				},
+				{
+					"name": "ActionResult",
+					"parameters": [
+						"decisionId",
+						"leaseId",
+						"done",
+						"detail"
+					]
 				}
 			]
+		}
+	],
+	"predicates": [
+		{
+			"name": "everyReviewerSigned",
+			"description": "Each reviewer has signed this version of the decision, and it has not been carried out yet",
+			"definition": {
+				"all": [
+					{"entity": "SignOff", "attribute": "governance", "equals": "APPROVE"},
+					{"entity": "SignOff", "attribute": "security", "equals": "APPROVE"},
+					{"entity": "SignOff", "attribute": "analyticsLead", "equals": "APPROVE"},
+					{"entity": "SignOff", "attribute": "procurement", "equals": "APPROVE"},
+					{"entity": "SignOff", "attribute": "legal", "equals": "APPROVE"},
+					{
+						"not": {"entity": "SignOff", "attribute": "carriedOut", "equals": "yes"}
+					}
+				]
+			}
+		}
+	],
+	"lease_rules": [
+		{
+			"name": "signAgreement",
+			"intent": "sign_agreement",
+			"predicate": "everyReviewerSigned",
+			"template": {
+				"ttl_seconds": 60,
+				"single_use": true,
+				"max_uses": 1,
+				"requires_consensus": false
+			},
+			"priority": 100
 		}
 	]
 }

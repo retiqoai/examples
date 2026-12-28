@@ -16,7 +16,6 @@ going. The ten runs are then replayed without institutional memory for compariso
     python main.py --offline      # in-process simulation, no RetiQo host needed
     python main.py                # against the RetiQo host configured in .env
 """
-import asyncio
 import re
 import sys
 from pathlib import Path
@@ -24,8 +23,8 @@ from pathlib import Path
 EXAMPLE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(EXAMPLE_DIR.parent))
 
-from common import banner, parse_args  # noqa: E402
-from common.loop import Participant, Rule, Scenario, compare, run_loop  # noqa: E402
+from common import main  # noqa: E402
+from common.loop import Participant, Rule, Scenario, run_example  # noqa: E402
 
 DUAL_APPROVAL_THRESHOLD = 100_000
 
@@ -173,6 +172,8 @@ SCENARIO = Scenario(
     outcome=lambda c, t: ("Payment released correctly" if paying(t) else "Duplicate held", c["observed"]),
     review_cycle_days=1,
     swap_before_round=6,
+    executor=Participant("bank", "Bank"),
+    action="settle_invoice",
     domain_record=("PaymentRelease",
                    ["paymentId", "decisionId", "invoiceRef", "payee", "amount", "currency", "status"],
                    lambda c, t, d: (f"PMT-{c['id']}", {
@@ -183,14 +184,8 @@ SCENARIO = Scenario(
 
 
 async def run(offline: bool) -> dict:
-    banner(f"{SCENARIO.title}: with institutional memory")
-    with_memory = await run_loop(SCENARIO, EXAMPLE_DIR, offline, use_memory=True)
-    banner(f"{SCENARIO.title}: replayed without institutional memory (control)")
-    print("(same cases; the proposer ignores the shared record)")
-    without = await run_loop(SCENARIO, EXAMPLE_DIR, offline, use_memory=False, verbose=False)
-    return {**compare(SCENARIO, with_memory, without), "per_round": with_memory}
+    return await run_example(SCENARIO, EXAMPLE_DIR, offline)
 
 
 if __name__ == "__main__":
-    args = parse_args(__doc__.strip().splitlines()[0])
-    asyncio.run(run(args.offline))
+    main(run, __doc__.strip().splitlines()[0])

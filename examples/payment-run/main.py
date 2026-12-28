@@ -45,7 +45,7 @@ from retiqo.rti.supplied_attributes import SuppliedAttributesFactory  # noqa: E4
 from retiqo.rti.supplied_parameters import SuppliedParametersFactory  # noqa: E402
 
 from common.actor import MinimalActor  # noqa: E402
-from common.runtime import ExecutionSession, Settings, banner, resign, close_online  # noqa: E402
+from common.runtime import ExecutionSession, Settings, banner, issuer_of, resign, close_online  # noqa: E402
 
 SCHEMA = json.loads((EXAMPLE_DIR / "schema.scd").read_text())
 CLASSES = {e["name"]: [a["name"] for a in e["attributes"]] for e in SCHEMA["entities"][0]["entities"]}
@@ -678,6 +678,8 @@ class Bank(Agent):
                 self.why_not_outside = str(exc)
             except LeaseRejected as exc:
                 return str(exc)
+            except RuntimeError as exc:  # the cryptography package is missing or too old
+                self.why_not_outside = f"{exc}. Install it with: pip install \"retiqo[verify]\""
         # Without that, ask the host as a member of the execution
         lease = json.loads(await self.rti.verify_lease(order["leaseId"]))
         return None if lease["status"] == "valid" and lease.get("intent") == INTENT else f"the lease is {lease['status']}"
@@ -950,12 +952,6 @@ class PaymentRun:
                 print(f"could not remove {self.name}: {exc}")
         for agent in self.team:
             await close_online(agent)
-
-
-def issuer_of(host_url: str) -> str:
-    """The address a host signs its leases with: that of its WebSocket, without the /ws."""
-    url = host_url.replace("wss://", "https://", 1).replace("ws://", "http://", 1).rstrip("/")
-    return url[:-3] if url.endswith("/ws") else url
 
 
 async def main(options) -> bool:

@@ -18,15 +18,14 @@ from the shared record. The eight exceptions are then replayed without memory.
     python main.py --offline      # in-process simulation, no RetiQo host needed
     python main.py                # against the RetiQo host configured in .env
 """
-import asyncio
 import sys
 from pathlib import Path
 
 EXAMPLE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(EXAMPLE_DIR.parent))
 
-from common import banner, parse_args  # noqa: E402
-from common.loop import Participant, Rule, Scenario, compare, run_loop  # noqa: E402
+from common import main  # noqa: E402
+from common.loop import Participant, Rule, Scenario, run_example  # noqa: E402
 
 EXPEDITE_JUSTIFICATION_THRESHOLD = 15_000
 
@@ -188,6 +187,8 @@ SCENARIO = Scenario(
     outcome=lambda c, t: ("Customer line keeps running", c["observed"]),
     review_cycle_days=1,
     swap_before_round=5,
+    executor=Participant("carrier-desk", "CarrierDesk"),
+    action="rebook_shipment",
     domain_record=("Shipment", ["shipmentId", "orderId", "decisionId", "carrier", "eta", "status"],
                    lambda c, t, d: (f"SHP-{c['id']}-AIR", {
                        "shipmentId": f"SHP-{c['id']}-AIR", "orderId": c["id"], "decisionId": d,
@@ -197,14 +198,8 @@ SCENARIO = Scenario(
 
 
 async def run(offline: bool) -> dict:
-    banner(f"{SCENARIO.title}: with institutional memory")
-    with_memory = await run_loop(SCENARIO, EXAMPLE_DIR, offline, use_memory=True)
-    banner(f"{SCENARIO.title}: replayed without institutional memory (control)")
-    print("(same cases; the proposer ignores the shared record)")
-    without = await run_loop(SCENARIO, EXAMPLE_DIR, offline, use_memory=False, verbose=False)
-    return {**compare(SCENARIO, with_memory, without), "per_round": with_memory}
+    return await run_example(SCENARIO, EXAMPLE_DIR, offline)
 
 
 if __name__ == "__main__":
-    args = parse_args(__doc__.strip().splitlines()[0])
-    asyncio.run(run(args.offline))
+    main(run, __doc__.strip().splitlines()[0])

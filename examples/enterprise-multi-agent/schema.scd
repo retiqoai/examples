@@ -1,6 +1,6 @@
 {
 	"name": "EnterpriseProcurementMemory",
-	"version": "2.0",
+	"version": "3.0",
 	"spaces": [],
 	"entities": [
 		{
@@ -18,7 +18,21 @@
 						{"name": "sku"},
 						{"name": "quantity"},
 						{"name": "unitPrice"},
-						{"name": "status"}
+						{"name": "status"},
+						{"name": "leaseId"}
+					]
+				},
+				{
+					"name": "SignOff",
+					"attributes": [
+						{"name": "decisionId"},
+						{"name": "version"},
+						{"name": "terms"},
+						{"name": "inventory"},
+						{"name": "quality"},
+						{"name": "vendorManagement"},
+						{"name": "finance"},
+						{"name": "carriedOut"}
 					]
 				},
 				{
@@ -147,8 +161,58 @@
 						"kind",
 						"text"
 					]
+				},
+				{
+					"name": "ActionOrder",
+					"parameters": [
+						"decisionId",
+						"signOff",
+						"terms",
+						"leaseId",
+						"leaseToken"
+					]
+				},
+				{
+					"name": "ActionResult",
+					"parameters": [
+						"decisionId",
+						"leaseId",
+						"done",
+						"detail"
+					]
 				}
 			]
+		}
+	],
+	"predicates": [
+		{
+			"name": "everyReviewerSigned",
+			"description": "Each reviewer has signed this version of the decision, and it has not been carried out yet",
+			"definition": {
+				"all": [
+					{"entity": "SignOff", "attribute": "inventory", "equals": "APPROVE"},
+					{"entity": "SignOff", "attribute": "quality", "equals": "APPROVE"},
+					{"entity": "SignOff", "attribute": "vendorManagement", "equals": "APPROVE"},
+					{"entity": "SignOff", "attribute": "finance", "equals": "APPROVE"},
+					{
+						"not": {"entity": "SignOff", "attribute": "carriedOut", "equals": "yes"}
+					}
+				]
+			}
+		}
+	],
+	"lease_rules": [
+		{
+			"name": "placeOrder",
+			"intent": "place_order",
+			"predicate": "everyReviewerSigned",
+			"template": {
+				"ttl_seconds": 60,
+				"single_use": true,
+				"max_uses": 1,
+				"requires_consensus": false
+			},
+			"priority": 100
 		}
 	]
 }

@@ -20,7 +20,7 @@ Thanks for helping improve the RetiQo examples.
 
 1. Create `examples/<name>/` with `main.py`, `schema.scd` and `README.md`.
 2. Put the domain classes in `schema.scd`, then run `pipenv run sync-schemas` to add the memory classes.
-3. In `main.py`, describe the scenario as data with `Scenario` and `Rule` from `examples/common/loop.py`: the cases, the reviewers, and for each rule how a violation is detected, what is learned, when a lesson applies and how the plan is fixed. Keep it runnable with `--offline`.
+3. In `main.py`, describe the scenario as data with `Scenario` and `Rule` from `examples/common/loop.py`: the cases, the reviewers, and for each rule how a violation is detected, what is learned, when a lesson applies and how the plan is fixed. Name the agent that carries out what was approved (`executor`) and the intent of its lease (`action`), and add the `SignOff` class and the lease rule to `schema.scd`: copy them from another example. Keep it runnable with `--offline`.
 4. Add the example to `tests/test_examples_offline.py` and to the tables in the top-level README.
 
 By contributing, you agree that your contributions are licensed under the Apache License 2.0.

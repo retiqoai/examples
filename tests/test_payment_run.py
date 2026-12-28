@@ -51,6 +51,9 @@ def test_the_lease_rule_only_names_what_the_contract_has():
 @pytest.mark.parametrize("url, issuer", [
     ("wss://gateway.retiqo.ai/abc/ws", "https://gateway.retiqo.ai/abc"),
     ("ws://localhost:8080/ws/", "http://localhost:8080"),
+    # On the gateway: the host signs, not the instance
+    ("wss://gateway.example.com/11111111-2222-3333-4444-555555555555/66666666-7777-8888-9999-aaaaaaaaaaaa/ws", "https://gateway.example.com/11111111-2222-3333-4444-555555555555"),
+    ("wss://gateway.example.com/11111111-2222-3333-4444-555555555555/ws", "https://gateway.example.com/11111111-2222-3333-4444-555555555555"),
 ])
 def test_issuer(url, issuer):
     assert payment_run.issuer_of(url) == issuer

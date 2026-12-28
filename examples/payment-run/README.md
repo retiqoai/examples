@@ -28,7 +28,7 @@ The agents follow fixed rules instead of asking a model. So the right result is 
 
 ## Run it
 
-It needs a RetiQo host, 8 agents and a contract with this `schema.scd`: see [Running against a RetiQo host](../../README.md#running-against-a-retiqo-host). Put the contract's ID into `.env` as `RETIQO_CONTRACT_ID_PAYMENT_RUN`. The bank's checks need `pip install "retiqo[verify]"`; without it, or if the host has no enclave, that check is reported as `SKIP`.
+It needs a RetiQo host, 8 agents and a contract: see [Running against a RetiQo host](../../README.md#running-against-a-retiqo-host). The bank's checks need `pip install "retiqo[verify]"`; without it, or if the host has no enclave, that check is reported as `SKIP`.
 
 ```bash
 python examples/payment-run/main.py                  # about three and a half minutes
@@ -52,6 +52,14 @@ It ends with a list of checks and exits with 0 if none failed:
 ```
 
 All agents run in one Python process, so with several runs or many invoices the times it reports say more about your computer than about the host.
+
+## Get a lease to check yourself
+
+```bash
+python examples/payment-run/get_lease.py
+```
+
+One agent asks the host for a real lease and prints its token, with the issuer, intent and scope to check it against. Paste them into the portal's *Verify a lease* page, or use `python -m retiqo.verify`. A lease is good for one minute; the script gets you a new one, uses it up or revokes it, so you can see it accepted and refused.
 
 ## Worth copying
 

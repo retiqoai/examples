@@ -22,15 +22,14 @@ advice.
     python main.py --offline      # in-process simulation, no RetiQo host needed
     python main.py                # against the RetiQo host configured in .env
 """
-import asyncio
 import sys
 from pathlib import Path
 
 EXAMPLE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(EXAMPLE_DIR.parent))
 
-from common import banner, parse_args  # noqa: E402
-from common.loop import Participant, Rule, Scenario, compare, run_loop  # noqa: E402
+from common import main  # noqa: E402
+from common.loop import Participant, Rule, Scenario, run_example  # noqa: E402
 
 # Simplified one-month option model: a 97% put and a 97/87 put spread.
 STRUCTURES = {
@@ -190,6 +189,8 @@ SCENARIO = Scenario(
     outcome=lambda c, t: (f"Position delta {coverage(c, t):.0%} hedged", c["observed"]),
     review_cycle_days=1,
     swap_before_round=5,
+    executor=Participant("broker", "Broker"),
+    action="place_hedge",
     domain_record=("HedgeOrder", ["orderId", "decisionId", "underlying", "structure", "expiry", "contracts", "status"],
                    lambda c, t, d: (f"HO-{c['id']}", {
                        "orderId": f"HO-{c['id']}", "decisionId": d, "underlying": t["underlying"],
@@ -200,15 +201,8 @@ SCENARIO = Scenario(
 
 
 async def run(offline: bool) -> dict:
-    banner(f"{SCENARIO.title}: with institutional memory")
-    print("Transcript of the messages the agents exchanged through RetiQo, as a listening agent received them.")
-    with_memory = await run_loop(SCENARIO, EXAMPLE_DIR, offline, use_memory=True, conversation=True)
-    banner(f"{SCENARIO.title}: replayed without institutional memory (control)")
-    print("(same cases; the proposer ignores the shared record)")
-    without = await run_loop(SCENARIO, EXAMPLE_DIR, offline, use_memory=False, verbose=False)
-    return {**compare(SCENARIO, with_memory, without), "per_round": with_memory}
+    return await run_example(SCENARIO, EXAMPLE_DIR, offline, conversation=True)
 
 
 if __name__ == "__main__":
-    args = parse_args(__doc__.strip().splitlines()[0])
-    asyncio.run(run(args.offline))
+    main(run, __doc__.strip().splitlines()[0])

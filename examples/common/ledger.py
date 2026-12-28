@@ -43,6 +43,13 @@ MEMORY_INTERACTIONS: Dict[str, List[str]] = {
     "AgentMessage": ["fromAgent", "toAgent", "decisionId", "kind", "text"],
 }
 
+# Every decision example also has these: an agent orders what was decided, and the agent that
+# carries it out answers. See clearing.py.
+ACTION_INTERACTIONS: Dict[str, List[str]] = {
+    "ActionOrder": ["decisionId", "signOff", "terms", "leaseId", "leaseToken"],
+    "ActionResult": ["decisionId", "leaseId", "done", "detail"],
+}
+
 APPROVE, REJECT, CONCERN = "APPROVE", "REJECT", "CONCERN"
 PROPOSED, APPROVED, BLOCKED, REJECTED = "PROPOSED", "APPROVED", "BLOCKED", "REJECTED"
 OPEN, RESOLVED = "OPEN", "RESOLVED"
@@ -198,6 +205,11 @@ class DecisionLedger:
                 "workflow": "workflow", "check": "check", "facts": "facts", "summary": "summary",
                 "learnedFrom": "learned_from", "learnedBy": "learned_by",
             })
+
+    def same_as(self, other: "DecisionLedger") -> bool:
+        """Whether both know the same, in whatever order they heard it."""
+        return all(getattr(self, name) == getattr(other, name)
+                   for name in ("decisions", "reviews", "objections", "outcomes", "lessons_by_id"))
 
     # ----- queries ----------------------------------------------------------
 

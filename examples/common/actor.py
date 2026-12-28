@@ -78,21 +78,48 @@ class MemoryActor(MinimalActor):
         self.notifications = []
         # Called with each AgentMessage this actor receives (a dict of its fields).
         self.on_message = None
+        # Others that want to hear the same callbacks (see clearing.py)
+        self.listeners = []
 
     def attach(self, memory) -> None:
         self.memory = memory
 
     async def discover_object_instance(self, the_object: int, the_object_class: int, object_name: str) -> None:
         if self.memory is not None:
-            self.memory.on_discover(the_object, the_object_class)
+            self.memory.on_discover(the_object, the_object_class, object_name)
+        for listener in self.listeners:
+            listener.on_discover(the_object, the_object_class, object_name)
 
     async def reflect_attribute_values(self, the_object: int, the_attributes, user_supplied_tag: bytes) -> None:
         if self.memory is not None:
             self.memory.on_reflect(the_object, the_attributes)
+        for listener in self.listeners:
+            listener.on_reflect(the_object, the_attributes)
 
     async def provide_attribute_value_update(self, the_object: int, the_attributes) -> None:
         if self.memory is not None:
             await self.memory.on_provide(the_object)
+        for listener in self.listeners:
+            await listener.on_provide(the_object)
+
+    async def attribute_ownership_acquisition_notification(self, the_object: int, secured_attributes) -> None:
+        if self.memory is not None:
+            await self.memory.on_acquired(the_object)
+        for listener in self.listeners:
+            listener.on_answer(the_object, True)
+
+    async def attribute_ownership_unavailable(self, the_object: int, the_attributes) -> None:
+        if list(the_attributes):  # empty when everything asked for was free
+            for listener in self.listeners:
+                listener.on_answer(the_object, False)
+
+    async def inform_attribute_ownership(self, the_object: int, the_attribute: int, the_owner: int) -> None:
+        for listener in self.listeners:
+            listener.on_owner(the_object, the_attribute, the_owner)
+
+    async def attribute_is_not_owned(self, the_object: int, the_attribute: int) -> None:
+        for listener in self.listeners:
+            listener.on_owner(the_object, the_attribute, None)
 
     async def receive_interaction(self, interaction_class: int, the_interaction, user_supplied_tag: bytes) -> None:
         tag: Optional[str] = None
@@ -103,3 +130,5 @@ class MemoryActor(MinimalActor):
             message = self.memory.decode_message(interaction_class, the_interaction)
             if message is not None:
                 self.on_message(message)
+        for listener in self.listeners:
+            listener.on_interaction(interaction_class, the_interaction)

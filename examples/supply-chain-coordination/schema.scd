@@ -1,6 +1,6 @@
 {
 	"name": "SupplyChainExceptionMemory",
-	"version": "2.0",
+	"version": "3.0",
 	"spaces": [],
 	"entities": [
 		{
@@ -17,7 +17,22 @@
 						{"name": "decisionId"},
 						{"name": "carrier"},
 						{"name": "eta"},
-						{"name": "status"}
+						{"name": "status"},
+						{"name": "leaseId"}
+					]
+				},
+				{
+					"name": "SignOff",
+					"attributes": [
+						{"name": "decisionId"},
+						{"name": "version"},
+						{"name": "terms"},
+						{"name": "quality"},
+						{"name": "safety"},
+						{"name": "tradeCompliance"},
+						{"name": "finance"},
+						{"name": "customerService"},
+						{"name": "carriedOut"}
 					]
 				},
 				{
@@ -146,8 +161,59 @@
 						"kind",
 						"text"
 					]
+				},
+				{
+					"name": "ActionOrder",
+					"parameters": [
+						"decisionId",
+						"signOff",
+						"terms",
+						"leaseId",
+						"leaseToken"
+					]
+				},
+				{
+					"name": "ActionResult",
+					"parameters": [
+						"decisionId",
+						"leaseId",
+						"done",
+						"detail"
+					]
 				}
 			]
+		}
+	],
+	"predicates": [
+		{
+			"name": "everyReviewerSigned",
+			"description": "Each reviewer has signed this version of the decision, and it has not been carried out yet",
+			"definition": {
+				"all": [
+					{"entity": "SignOff", "attribute": "quality", "equals": "APPROVE"},
+					{"entity": "SignOff", "attribute": "safety", "equals": "APPROVE"},
+					{"entity": "SignOff", "attribute": "tradeCompliance", "equals": "APPROVE"},
+					{"entity": "SignOff", "attribute": "finance", "equals": "APPROVE"},
+					{"entity": "SignOff", "attribute": "customerService", "equals": "APPROVE"},
+					{
+						"not": {"entity": "SignOff", "attribute": "carriedOut", "equals": "yes"}
+					}
+				]
+			}
+		}
+	],
+	"lease_rules": [
+		{
+			"name": "rebookShipment",
+			"intent": "rebook_shipment",
+			"predicate": "everyReviewerSigned",
+			"template": {
+				"ttl_seconds": 60,
+				"single_use": true,
+				"max_uses": 1,
+				"requires_consensus": false
+			},
+			"priority": 100
 		}
 	]
 }

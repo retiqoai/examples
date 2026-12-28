@@ -1,6 +1,6 @@
 {
 	"name": "TreasuryApprovalMemory",
-	"version": "2.0",
+	"version": "3.0",
 	"spaces": [],
 	"entities": [
 		{
@@ -18,7 +18,20 @@
 						{"name": "payee"},
 						{"name": "amount"},
 						{"name": "currency"},
-						{"name": "status"}
+						{"name": "status"},
+						{"name": "leaseId"}
+					]
+				},
+				{
+					"name": "SignOff",
+					"attributes": [
+						{"name": "decisionId"},
+						{"name": "version"},
+						{"name": "terms"},
+						{"name": "controls"},
+						{"name": "treasury"},
+						{"name": "vendorCompliance"},
+						{"name": "carriedOut"}
 					]
 				},
 				{
@@ -147,8 +160,57 @@
 						"kind",
 						"text"
 					]
+				},
+				{
+					"name": "ActionOrder",
+					"parameters": [
+						"decisionId",
+						"signOff",
+						"terms",
+						"leaseId",
+						"leaseToken"
+					]
+				},
+				{
+					"name": "ActionResult",
+					"parameters": [
+						"decisionId",
+						"leaseId",
+						"done",
+						"detail"
+					]
 				}
 			]
+		}
+	],
+	"predicates": [
+		{
+			"name": "everyReviewerSigned",
+			"description": "Each reviewer has signed this version of the decision, and it has not been carried out yet",
+			"definition": {
+				"all": [
+					{"entity": "SignOff", "attribute": "controls", "equals": "APPROVE"},
+					{"entity": "SignOff", "attribute": "treasury", "equals": "APPROVE"},
+					{"entity": "SignOff", "attribute": "vendorCompliance", "equals": "APPROVE"},
+					{
+						"not": {"entity": "SignOff", "attribute": "carriedOut", "equals": "yes"}
+					}
+				]
+			}
+		}
+	],
+	"lease_rules": [
+		{
+			"name": "settleInvoice",
+			"intent": "settle_invoice",
+			"predicate": "everyReviewerSigned",
+			"template": {
+				"ttl_seconds": 60,
+				"single_use": true,
+				"max_uses": 1,
+				"requires_consensus": false
+			},
+			"priority": 100
 		}
 	]
 }

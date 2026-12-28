@@ -1,8 +1,14 @@
 <!-- Copyright 2026 Loreum Digital Inc. SPDX-License-Identifier: Apache-2.0 -->
 
-# Performance test: how fast decision records reach other agents
+# Performance test: how fast records reach other agents, and whether all of them do
 
-A writer agent proposes a batch of decisions; a reader agent in the same execution waits for each one to arrive in its ledger. The test reports write throughput, write-to-arrival latency (median, p95, p99) and the share of records that never arrived.
+A writer and three readers share an execution.
+
+1. The writer changes one record again and again, one change at a time. That gives the latency of a single change, from the call until each reader has it.
+2. It writes a batch of records as fast as it can and changes each of them three times. That gives the throughput. The latency of the batch includes waiting in line.
+3. A newcomer joins and catches up with all of it.
+
+At the end the test compares what each reader holds with what was written, and exits with 0 only if every record arrived in its last version and nothing else did.
 
 ## Run it
 
@@ -16,13 +22,13 @@ PERF_RECORDS=2000 PERF_CONCURRENCY=100 python main.py
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `PERF_RECORDS` | 500 | Decisions to write |
-| `PERF_CONCURRENCY` | 50 | Writes in flight at once |
+| `PERF_RECORDS` | 300 | Records to write |
+| `PERF_CONCURRENCY` | 50 | Records in the works at once |
 | `PERF_TIMEOUT_SECONDS` | 60 | How long to wait for records to arrive |
 
-Offline figures only describe the in-process simulation. Use a RetiQo host for numbers that mean anything.
+Offline figures only describe the in-process simulation. Use a RetiQo host for numbers that mean anything, and run the test close to it: every call waits for the host's answer, so the distance counts. All agents run in one Python process, so with many records the test also measures your computer.
 
-Running against a host requires two agents provisioned in advance in the RetiQo portal (status Pending, in your application). The top-level README walks through it.
+Against a host it needs 5 agents and the contract described in the [top-level README](../../README.md#running-against-a-retiqo-host).
 
 ## Files
 

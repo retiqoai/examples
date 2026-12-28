@@ -10,6 +10,10 @@ from pathlib import Path
 
 import pytest
 
+from common.clearing import Desk, Executor, field_of
+from common.loop import run_example
+from common.memory import InstitutionalMemory
+
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 LOOP_EXAMPLES = [
     "enterprise-multi-agent",
@@ -60,11 +64,88 @@ def test_knowledge_accumulates_and_survives_the_agent_swap(example):
     assert len(learned) == len(set(learned))
 
 
+@pytest.mark.parametrize("example", LOOP_EXAMPLES)
+def test_all_checks_pass(example):
+    result = _run(example)
+    failed = [what for what, held, _ in result["checks"].results if held is False]
+    assert not failed and result["ok"]
+    assert len(result["checks"].results) == 16
+
+
+def _checks_with_other_rules(tmp_path, change) -> list:
+    """Run the treasury example with a contract that has a hole. Returns the checks that fail."""
+    schema = (EXAMPLES / "treasury-approvals" / "schema.scd").read_text()
+    changed = change(schema)
+    assert changed != schema
+    (tmp_path / "schema.scd").write_text(changed)
+    module = _load("treasury-approvals")
+    with contextlib.redirect_stdout(io.StringIO()):
+        result = asyncio.run(run_example(module.SCENARIO, tmp_path, offline=True))
+    assert not result["ok"]
+    return [what for what, held, _ in result["checks"].results if held is False]
+
+
+def test_a_rule_that_forgets_a_reviewer_is_noticed(tmp_path):
+    comparison = '{"entity": "SignOff", "attribute": "controls", "equals": "APPROVE"},'
+    assert _checks_with_other_rules(tmp_path, lambda s: s.replace(comparison, "")) == [
+        "No lease to settle_invoice while a reviewer objects"]
+
+
+def test_a_rule_that_allows_it_twice_is_noticed(tmp_path):
+    assert _checks_with_other_rules(tmp_path, lambda s: s.replace('"equals": "yes"', '"equals": "never"')) == [
+        "No second lease for what was carried out"]
+
+
+def test_an_executor_that_does_not_look_at_the_lease_is_noticed(monkeypatch):
+    async def fine(self, order):
+        self._checked_outside = False
+
+    monkeypatch.setattr(Executor, "_lease_problem", fine)
+    assert not _run("treasury-approvals")["ok"]
+
+
+def test_an_executor_that_does_not_look_at_the_signatures_is_noticed(monkeypatch):
+    async def reviewer(self, sheet, field):
+        return next(d for r, d in executors[-1].signers.items() if field_of(r) == field)
+
+    executors = []
+    init = Executor.__init__
+    monkeypatch.setattr(Executor, "__init__", lambda self, *a: (executors.append(self), init(self, *a))[1])
+    monkeypatch.setattr(Desk, "owner", reviewer)
+    assert not _run("treasury-approvals")["ok"]
+
+
+def test_an_error_of_the_executor_does_not_pass_for_a_refusal(monkeypatch):
+    problem, orders = Executor._lease_problem, []
+
+    async def broken(self, order):
+        orders.append(order)
+        if len(orders) == 2:  # the one with other terms, which it should refuse
+            raise ValueError("broken")
+        return await problem(self, order)
+
+    monkeypatch.setattr(Executor, "_lease_problem", broken)
+    result = _run("treasury-approvals")
+    assert not result["ok"]
+    assert "Terms changed after the approval are not carried out" not in [w for w, held, _ in result["checks"].results if held]
+
+
+def test_records_that_nobody_takes_over_are_noticed(monkeypatch):
+    async def nothing(self, agent_name):
+        return 0
+
+    monkeypatch.setattr(InstitutionalMemory, "adopt", nothing)
+    monkeypatch.setattr(InstitutionalMemory.wait_for, "__defaults__", (1.0, 0.02))  # it waits in vain
+    result = _run("treasury-approvals")
+    assert "A newcomer finds the whole record" in [what for what, held, _ in result["checks"].results if held is False]
+
+
 def test_performance_test_offline():
     with contextlib.redirect_stdout(io.StringIO()):
         result = asyncio.run(_load("performance-test").run(offline=True, records=50, concurrency=10))
     assert result["arrived"] == 50
     assert result["lost_percent"] == 0
+    assert result["ok"]
 
 
 def test_options_hedging_transcript_shows_the_conversation():

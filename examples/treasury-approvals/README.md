@@ -42,7 +42,7 @@ Approved first time: 4/10 with memory, 0/10 without
 Days spent in review: 16 with memory, 20 without
 ```
 
-**How to read the table.** *Lessons known* is how many lessons were on record when the decision was proposed; *applied* is how many of them changed the plan before any reviewer saw it. On the right is the same decision replayed without institutional memory: the proposer ignores the record, so reviewers raise the same objections again and again. The numbers are from the offline run; they depend only on the scenario, so a run against a host should give the same table.
+**How to read the table.** *Lessons known* is how many lessons were on record when the decision was proposed; *applied* is how many of them changed the plan before any reviewer saw it. On the right is the same decision replayed without institutional memory: the proposer ignores the record, so reviewers raise the same objections again and again. The numbers are from the offline run; they depend only on the scenario, and a run against a host checks that it gives the same table.
 
 All names, invoices and account fragments are fictional; only the last four digits of an account ever appear.
 
@@ -55,11 +55,33 @@ python main.py --offline   # in-process simulation, no RetiQo host needed
 python main.py             # against a RetiQo host: see the top-level README
 ```
 
-Running against a host requires agents provisioned in advance in the RetiQo portal (status Pending, in your application). The top-level README walks through it.
+Against a host it takes one to three minutes, and it needs the agents and the contract described in the [top-level README](../../README.md#running-against-a-retiqo-host).
+
+## From approval to action
+
+Nothing happens because an agent says that it was approved. For each version of a decision there is a sign-off sheet with one field for each of the three reviewers, and only that reviewer can write to it. The host issues a lease to `settle_invoice` only when all of them have signed: that is the rule at the end of [`schema.scd`](schema.scd). The `bank` agent stands for the system that acts. It checks the lease, the terms and who signed, and then writes the `PaymentRelease` with the `decisionId` and the `leaseId` that authorized it.
+
+## What it checks
+
+At the end the payables agent turns against the others: it tries to act without a lease, with other terms, twice, and with signatures it made itself, and to change and delete a review. Then an agent that was never there joins and has to find the whole record. The run ends with a list and exits with 0 if nothing failed:
+
+```
+  PASS  No lease to settle_invoice while a reviewer objects
+  PASS  bank does nothing without a real lease
+  PASS  Terms changed after the approval are not carried out
+  PASS  The proposer cannot turn a reviewer's no into a yes
+  PASS  bank does not act on signatures the proposer made itself
+  PASS  A newcomer finds the whole record
+  PASS  Every PaymentRelease traces back to an approved decision and a lease that was used
+  PASS  The host gives the same decisions and figures as the simulation
+  ... 17 in all
+```
+
+Offline, leases carry no signature, so the check of the signature is reported as `SKIP`.
 
 ## Files
 
 - `main.py`: the cases, the rules, and the replay without memory
-- `schema.scd`: the State Channel Definition (domain classes plus the shared memory classes)
+- `schema.scd`: the State Channel Definition (domain classes plus the shared memory classes, the sign-off sheet and the lease rule)
 
-Each decision writes a `PaymentRelease` (released or held) carrying the `decisionId` that authorized it. The loop itself lives in [`examples/common/loop.py`](../common/loop.py).
+Each decision writes a `PaymentRelease` (released or held) carrying the `decisionId` that authorized it. The loop itself lives in [`examples/common/loop.py`](../common/loop.py), and what leads from an approval to an action in [`examples/common/clearing.py`](../common/clearing.py).

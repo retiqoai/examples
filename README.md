@@ -12,9 +12,11 @@ Each example then replays the same decisions **without** the shared record, as a
 
 The record can be trusted because no agent can rewrite another's: each decision, review, objection and lesson is owned by the agent that wrote it, and every operational record traces back to the decision that authorized it.
 
+What is approved is then carried out by another agent, and only with a **lease**: a permission that the host issues when every reviewer has signed. At the end of each run the proposing agent tries to get around that, and the example prints what held and what did not.
+
 ## Results
 
-From the offline runs. The scenarios are illustrative: the cases and rules are scripted to reflect common practice in each domain, so these figures show the mechanism at work, not a measured benchmark from a deployment. They depend only on the scenarios, so a run against a RetiQo host should produce the same numbers.
+From the offline runs. The scenarios are illustrative: the cases and rules are scripted to reflect common practice in each domain, so these figures show the mechanism at work, not a measured benchmark from a deployment. They depend only on the scenarios. A run against a RetiQo host checks that it gives the same numbers.
 
 | Example | Decisions | Objections with memory | without | First-time approvals with memory | without | Days in review with memory | without |
 |---|---|---|---|---|---|---|---|
@@ -35,7 +37,7 @@ From the offline runs. The scenarios are illustrative: the cases and rules are s
 | [federated-learning](examples/federated-learning/) | Releasing a model trained across hospitals | Scanner calibration, subgroup fairness, the privacy budget, shadow-mode releases |
 | [treasury-approvals](examples/treasury-approvals/) | Weekly supplier payment runs | Verified bank changes, duplicate invoices, discount terms, dual approval, new-vendor W-9s |
 | [options-hedging](examples/options-hedging/) | Weekly option hedges on a trading desk | Delta sizing, event-volatility structures, illiquid expiries, restricted names and their proxies, proxy betas |
-| [performance-test](examples/performance-test/) | (benchmark) | How fast decision records reach other agents |
+| [performance-test](examples/performance-test/) | (benchmark) | How fast records reach other agents, and whether all of them do |
 | [payment-run](examples/payment-run/) | A month-end supplier payment run | Nothing: it tests a host. Leases, ownership, a crash and an attack, with a list of passed checks at the end |
 
 ## The shared state model
@@ -58,6 +60,19 @@ A decision is approved only when every required role has reviewed its **current*
 
 Domain records (purchase orders, shipments, payments...) carry the `decisionId` that authorized them, so operational state always traces back to who decided and why.
 
+Records need somebody who looks after them: the host asks the owner of a record for its values when an agent joins, and it deletes what an agent owned alone when that agent disappears. So the agent that replaces another one takes over its records. Their author stays the same, and the host keeps note of it.
+
+## From approval to action
+
+[`examples/common/clearing.py`](examples/common/clearing.py) is what makes an approval count:
+
+1. For each version of a decision the proposer lays out a **SignOff** sheet, with one field for each reviewer. Its name contains a hash of the exact terms.
+2. A reviewer that approves takes its own field and signs. The host gives a field to one agent only, and nobody else can write to it.
+3. The proposer asks the host for a lease for that sheet. The rule in `schema.scd` holds only if every reviewer has signed and it was not carried out yet.
+4. An executing agent (a bank, an ERP system, a broker) gets the order with the lease. It checks the lease with the host's public keys, as somebody without a RetiQo account would, compares the terms with the hash, asks the host who owns each signature, and only then acts.
+
+The last question matters. A lease rule looks at what a field says, not at who wrote it, so an agent could lay out a sheet and sign every field itself. Each example tries that.
+
 ## How the learning loop works
 
 [`examples/common/loop.py`](examples/common/loop.py) runs every example:
@@ -66,7 +81,8 @@ Domain records (purchase orders, shipments, payments...) carry the `decisionId` 
 2. **Review.** Each reviewer checks the current version against the rules it owns. It approves, or rejects and raises a blocking objection naming the failed check.
 3. **Learn.** For each objection the proposer fixes the plan and records a Lesson: the check plus the facts that made it fail (a supplier's minimum order, a verified account, a lane's documents). The same lesson is never recorded twice.
 4. **Revise** and go back to review, until approved.
-5. **Record** the outcome and the domain record, and move on to the next case.
+5. **Act**: get a lease and have the decision carried out.
+6. **Record** the outcome, and move on to the next case.
 
 A scenario is just data: the cases, the rules (how to detect a violation, what to learn, when a lesson applies, how to fix the plan), and the reviewers. Adding a new scenario doesn't need new infrastructure.
 
@@ -109,13 +125,10 @@ Offline runs need nothing else. To run the same examples on RetiQo infrastructur
 
 1. **Create an application.** *Applications → Create Application.* Give it a name (for example "RetiQo examples") and copy its ID.
 2. **Deploy it to your instance host.** Open the application and add an *App Deployment* for the instance your host URL points to. Agents can't open a channel for an application that isn't deployed to that instance.
-3. **Create the agents.** *Agents → New Agent*, once per agent, each with:
-   - **Application:** the one from step 1
-   - **Status:** Pending (RetiQo only activates agents in this state)
-   - **Agent Type:** Generic
+3. **Create the agents.** *Agents → Register agent*, once per agent, in the application from step 1. Any name will do, and you can leave the agent type unspecified.
 
    Create **8**. The largest example uses 8 agents at once, and agents are reused across examples and runs. Copy each agent's enrollment token: open the agent and choose *Create enrollment token*. It is shown once and works once, within 7 days.
-4. **Create a contract for each example you want to run.** Open the application and add a contract, pasting that example's `schema.scd` as its State Channel Definition, and copy its ID. An application holds up to 5 contracts.
+4. **Create a contract for each example you want to run.** Open the application and add a contract, pasting that example's `schema.scd` as its State Channel Definition, and copy its ID. When a new version of this repository changes a `schema.scd`, paste it into the same contract again.
 
 Then, in the repository:
 
@@ -127,6 +140,18 @@ printf '%s\n' <token-1> <token-2> ... <token-8> > .retiqo/devices.txt
 
 python examples/options-hedging/main.py      # no --offline
 ```
+
+An example takes one to four minutes, ends with a list of checks (`PASS`, `FAIL`, or `SKIP` if something could not be checked) and exits with 0 if none failed. `DEBUG=1` shows where a run broke off. To watch one, open the **Overview** page of the portal while it runs. The checks of the leases' signatures need a recent `cryptography` package: `pipenv install` brings it, otherwise use `pip install "retiqo[verify]"`.
+
+You can run several at once, with the same 8 agents: an agent can take part in several executions at the same time, and what it does in one can't be seen in another.
+
+```bash
+for e in treasury-approvals options-hedging payment-run; do
+  python examples/$e/main.py > $e.log 2>&1 && echo "$e passed" || echo "$e FAILED, see $e.log" &
+done; wait
+```
+
+Each run takes longer that way. Run the performance test alone if you want to use its figures.
 
 The first time each agent is used, it is provisioned: it generates its own key pair and registers its address with the host, which moves it from Pending to Active. Its address and private key are saved to `.retiqo/credentials.json`, readable only by you, and reused on every later run. **Keep `.retiqo/` private.** It is git-ignored; never commit or share it. If you lose it, create a new enrollment token for each agent in the portal and replace the lines in `devices.txt`.
 
@@ -144,7 +169,7 @@ tools/sync_memory_schema.py  keeps the memory classes identical in every schema.
 
 ## Offline mode
 
-`--offline` replaces the RetiQo host with an in-process simulation (`examples/common/local.py`) that implements the parts of the API the examples use: publish/subscribe, object ownership, attribute updates and interactions. It is a teaching and testing aid. It has no persistence, signing, consensus or network, and its performance figures say nothing about a real host.
+`--offline` replaces the RetiQo host with an in-process simulation (`examples/common/local.py`) that implements the parts of the API the examples use: publish/subscribe, object ownership, attribute updates, interactions and leases. It is a teaching and testing aid. It has no persistence, signing, consensus or network, and its performance figures say nothing about a real host.
 
 ## Links
 

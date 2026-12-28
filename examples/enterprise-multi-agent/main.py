@@ -17,7 +17,6 @@ without institutional memory for comparison.
     python main.py --offline      # in-process simulation, no RetiQo host needed
     python main.py                # against the RetiQo host configured in .env
 """
-import asyncio
 import math
 import sys
 from pathlib import Path
@@ -25,8 +24,8 @@ from pathlib import Path
 EXAMPLE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(EXAMPLE_DIR.parent))
 
-from common import banner, parse_args  # noqa: E402
-from common.loop import Participant, Rule, Scenario, compare, run_loop  # noqa: E402
+from common import main  # noqa: E402
+from common.loop import Participant, Rule, Scenario, run_example  # noqa: E402
 
 SKU = "SKU-7731 industrial pressure sensor"
 QUOTE_THRESHOLD = 15_000
@@ -177,6 +176,8 @@ SCENARIO = Scenario(
     outcome=lambda c, t: (f"{t['qty'] + t['deferred']} units to cover {c['period']}", c["observed"]),
     review_cycle_days=3,
     swap_before_round=5,
+    executor=Participant("erp-connector", "ErpConnector"),
+    action="place_order",
     domain_record=("PurchaseOrder",
                    ["orderId", "decisionId", "supplier", "sku", "quantity", "unitPrice", "status"],
                    lambda c, t, d: (f"PO-{c['id']}", {
@@ -188,14 +189,8 @@ SCENARIO = Scenario(
 
 
 async def run(offline: bool) -> dict:
-    banner(f"{SCENARIO.title}: with institutional memory")
-    with_memory = await run_loop(SCENARIO, EXAMPLE_DIR, offline, use_memory=True)
-    banner(f"{SCENARIO.title}: replayed without institutional memory (control)")
-    print("(same cases; the proposer ignores the shared record)")
-    without = await run_loop(SCENARIO, EXAMPLE_DIR, offline, use_memory=False, verbose=False)
-    return {**compare(SCENARIO, with_memory, without), "per_round": with_memory}
+    return await run_example(SCENARIO, EXAMPLE_DIR, offline)
 
 
 if __name__ == "__main__":
-    args = parse_args(__doc__.strip().splitlines()[0])
-    asyncio.run(run(args.offline))
+    main(run, __doc__.strip().splitlines()[0])

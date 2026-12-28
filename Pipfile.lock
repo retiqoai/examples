@@ -1,7 +1,7 @@
 {
     "_meta": {
         "hash": {
-            "sha256": "a7960e86cf705158ecebf4a6d5acd6df80e7b8d57800cf722d3b03c7aab7a971"
+            "sha256": "bf682230ba1f103ef9601e5cc427a8f989dbdc0fc9b654db03ba8ecbfad588bd"
         },
         "pipfile-spec": 6,
         "requires": {},
@@ -392,7 +392,7 @@
                 "sha256:f9c18c710877eb0207015c39cc5bb13d923072e3410fa21c0f8dbccd78ca4ef7",
                 "sha256:fe98363c62de07fa9ac1644432df4981eeefede15d14284b75dd365493b0a4dd"
             ],
-            "markers": "python_version >= '3.9' and python_full_version not in '3.9.0, 3.9.1'",
+            "markers": "python_version >= '3.9' and python_full_version != '3.9.0' and python_full_version != '3.9.1'",
             "version": "==51.0.1"
         },
         "cytoolz": {
@@ -1295,11 +1295,13 @@
             "version": "==1.2.5"
         },
         "retiqo": {
+            "extras": [
+                "verify"
+            ],
             "hashes": [
                 "sha256:10b4a8a7a4b96967d51061c7cd6fb0156f17d19eeaac8af594bea615374956c6",
                 "sha256:723b254335b620ad2c0e6f2da30ddeac2d82ae93b0e016c1146a61fa52c7b0ef"
             ],
-            "index": "pypi",
             "markers": "python_version >= '3.8'",
             "version": "==0.4.1"
         },

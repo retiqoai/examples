@@ -15,15 +15,21 @@ List the tokens, one per line, in `.retiqo/devices.txt` at the repository root. 
 an agent slot is used, its device is provisioned: it generates its own key pair and registers
 its address with the host. The address and private key are saved to `.retiqo/credentials.json`
 (git-ignored) and reused on every later run, so each device is provisioned only once.
-Agents take devices in the order they join, so the same pool serves every example.
+Agents take devices in the order they join, so the same pool serves every example, also when
+several run at once: an agent can take part in several executions at the same time.
 """
 import argparse
+import asyncio
+import contextlib
 import json
 import os
+import re
+import sys
+import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 try:
     from dotenv import load_dotenv
@@ -36,6 +42,7 @@ from .local import LocalFederation
 from .memory import InstitutionalMemory
 
 
+_UUID = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
 
@@ -43,21 +50,20 @@ REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 class Settings:
     host_url: str = field(default_factory=lambda: os.getenv("RETIQO_HOST_URL", "ws://localhost:8080/ws"))
     app_id: str = field(default_factory=lambda: os.getenv("RETIQO_APP_ID", ""))
-    devices_file: Path = field(default_factory=lambda: Path(
-        os.getenv("RETIQO_DEVICES_FILE", str(REPO_ROOT / ".retiqo" / "devices.txt"))))
-    credentials_file: Path = field(default_factory=lambda: Path(
-        os.getenv("RETIQO_CREDENTIALS_FILE", str(REPO_ROOT / ".retiqo" / "credentials.json"))))
+    # A relative path counts from the repository root, wherever the example is started
+    devices_file: Path = field(default_factory=lambda: (
+        REPO_ROOT / os.getenv("RETIQO_DEVICES_FILE", ".retiqo/devices.txt")))
+    credentials_file: Path = field(default_factory=lambda: (
+        REPO_ROOT / os.getenv("RETIQO_CREDENTIALS_FILE", ".retiqo/credentials.json")))
 
     def contract_id(self, example: str) -> str:
-        """The ID of a contract in the portal holding this example's schema.scd. The host loads
-        the schema from there."""
+        """The ID of the contract in the portal that has this example's schema.scd."""
         key = "RETIQO_CONTRACT_ID_" + example.upper().replace("-", "_")
         contract_id = os.getenv(key, "")
         if not contract_id:
             raise SystemExit(
                 f"{key} is not set. Create a contract in the RetiQo portal, in your application, paste "
-                f"examples/{example}/schema.scd as its State Channel Definition, and put the contract's "
-                "ID in .env (see .env.example and the README), or run with --offline."
+                f"examples/{example}/schema.scd as its State Channel Definition, and put the contract's ID in .env."
             )
         return contract_id
 
@@ -76,6 +82,7 @@ class Agent:
     rti: object
     memory: InstitutionalMemory
     transport: Optional[object] = None
+    device_id: str = ""  # who this is, as the host knows it
 
 
 class ExecutionSession:
@@ -93,6 +100,9 @@ class ExecutionSession:
         self._federation = LocalFederation() if offline else None
         self._created = False
         self._next_slot = first_slot
+        # Agents of the pool that are free again, because whoever used them has left
+        self._free_slots: List[int] = []
+        self._slot_of: Dict[str, int] = {}
 
     async def join(self, name: str, actor_type: str) -> Agent:
         """Connect a new agent, joining (and on first use creating) the execution."""
@@ -113,7 +123,7 @@ class ExecutionSession:
         memory = InstitutionalMemory(rti, name)
         actor.attach(memory)
         await memory.connect()
-        agent = Agent(name, actor, rti, memory, transport)
+        agent = Agent(name, actor, rti, memory, transport, json.loads(await rti.get_self())["device_id"])
         self.agents.append(agent)
         return agent
 
@@ -122,7 +132,24 @@ class ExecutionSession:
         await resign(agent)
         if agent.transport is not None:
             await close_online(agent)
+            self._free_slots.append(self._slot_of.pop(agent.name))
         self.agents.remove(agent)
+
+    def crash(self, agent: Agent) -> None:
+        """Cut an agent off without a goodbye, as when its process is killed. The host gives up on
+        the connection after two minutes."""
+        self.agents.remove(agent)
+        if agent.transport is None:
+            self._federation.lose(agent.rti)
+            return
+        if agent.transport._recv_task:
+            agent.transport._recv_task.cancel()
+        agent.transport._websocket.transport.abort()
+
+    async def settle(self) -> None:
+        """Offline: let the simulation notice who crashed. A host does that by itself."""
+        if self.offline:
+            await self._federation.settle()
 
     async def close(self) -> None:
         """Resign every agent, destroy the execution, then disconnect."""
@@ -146,7 +173,6 @@ class ExecutionSession:
         from retiqo import RTI
         from retiqo.crypto.ec_key import ECKey
         from retiqo.transport import WebSocketTransportProvider
-        from retiqo.ws.provisioning import provision_device
 
         if not self.settings.app_id:
             raise SystemExit(
@@ -155,25 +181,14 @@ class ExecutionSession:
             )
         device_id = self._device_for_next_slot(name)
         agent_id = device_id.split(".")[0]  # an enrollment token is <agent id>.<secret>: never print it whole
-        credentials = _load_json(self.settings.credentials_file)
-        if device_id in credentials:
-            address = credentials[device_id]["address"]
-            private_key = bytes.fromhex(credentials[device_id]["private_key"])
-        else:
-            print(f"[{name}] provisioning agent {agent_id} (first use)")
-            try:
-                address, private_key = await provision_device(self.settings.host_url, self.settings.app_id, device_id)
-            except Exception as exc:
-                raise SystemExit(
-                    f"Provisioning agent {agent_id} failed: {exc}\n"
-                    f"The host only accepts agents created in advance. Check that {self.settings.devices_file} has the "
-                    "agent's enrollment token from the portal (it works once, within 7 days), that the agent is in "
-                    f"application {self.settings.app_id}, and that the application is deployed to the host at "
-                    f"{self.settings.host_url}. An agent that is already Active can only be used with the "
-                    "credentials saved when it was first provisioned."
-                ) from exc
-            credentials[device_id] = {"address": address, "private_key": private_key.hex()}
-            _save_json(self.settings.credentials_file, credentials)
+        saved = _load_json(self.settings.credentials_file).get(device_id)
+        if saved is None:
+            # Another example may be running and want the same agent
+            async with _lock(self.settings.credentials_file):
+                saved = _load_json(self.settings.credentials_file).get(device_id)
+                if saved is None:
+                    saved = await self._provision(name, device_id, agent_id)
+        address, private_key = saved["address"], bytes.fromhex(saved["private_key"])
 
         transport = WebSocketTransportProvider(self.settings.host_url, address, private_key)
         await transport.connect()
@@ -185,21 +200,52 @@ class ExecutionSession:
             public_key = public_key[1:]
         return rti, transport, public_key
 
+    async def _provision(self, name: str, device_id: str, agent_id: str) -> Dict[str, str]:
+        """Let an agent make its key pair and register with the host, and keep the result."""
+        from retiqo.ws.provisioning import provision_device
+
+        print(f"[{name}] provisioning agent {agent_id} (first use)")
+        try:
+            address, private_key = await provision_device(self.settings.host_url, self.settings.app_id, device_id)
+        except Exception as exc:
+            raise SystemExit(
+                f"Provisioning agent {agent_id} failed: {exc}\n"
+                f"The host only accepts agents created in advance. Check that {self.settings.devices_file} has the "
+                "agent's enrollment token from the portal (it works once, within 7 days), that the agent is in "
+                f"application {self.settings.app_id}, and that the application is deployed to the host at "
+                f"{self.settings.host_url}. An agent that is already Active can only be used with the "
+                "credentials saved when it was first provisioned."
+            ) from exc
+        credentials = _load_json(self.settings.credentials_file)
+        credentials[device_id] = {"address": address, "private_key": private_key.hex()}
+        _save_json(self.settings.credentials_file, credentials)
+        return credentials[device_id]
+
     def _device_for_next_slot(self, name: str) -> str:
         path = self.settings.devices_file
         pool = []
         if path.exists():
             pool = [line.strip() for line in path.read_text().splitlines()
                     if line.strip() and not line.strip().startswith("#")]
-        if self._next_slot >= len(pool):
+        slot = self._free_slots.pop() if self._free_slots else self._next_slot
+        if slot >= len(pool):
             raise SystemExit(
-                f"{name} needs agent #{self._next_slot + 1}, but {path} lists {len(pool)} agent(s). "
+                f"{name} needs agent #{slot + 1}, but {path} lists {len(pool)} agent(s). "
                 "Create more agents in the RetiQo portal (in your application) and add "
                 "their enrollment tokens to that file, one per line. See 'Running against a RetiQo host' in the README."
             )
-        device_id = pool[self._next_slot]
-        self._next_slot += 1
-        return device_id
+        self._next_slot = max(self._next_slot, slot + 1)
+        self._slot_of[name] = slot
+        return pool[slot]
+
+
+def issuer_of(host_url: str) -> str:
+    """The address a host signs its leases with, from an instance's WebSocket URL.
+
+    On the gateway that is https://<gateway>/<host id>: the URL without the instance and the /ws."""
+    url = host_url.replace("wss://", "https://", 1).replace("ws://", "http://", 1).rstrip("/")
+    url = url[:-3] if url.endswith("/ws") else url
+    return re.sub(rf"(/{_UUID})/{_UUID}$", r"\1", url)
 
 
 def _load_json(path: Path) -> dict:
@@ -207,12 +253,35 @@ def _load_json(path: Path) -> dict:
 
 
 def _save_json(path: Path, data: dict) -> None:
+    """Replace the file as a whole, so that another example never reads half of it."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2))
+    new = path.with_name(f"{path.name}.{os.getpid()}")
+    with open(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as file:  # readable by you only
+        json.dump(data, file, indent=2)
+    os.replace(new, path)
+
+
+@contextlib.asynccontextmanager
+async def _lock(path: Path, timeout: float = 120.0):
+    """One process and one agent at a time. The lock is a file: what a killed example left behind counts
+    for no more than two minutes."""
+    lock = path.with_name(path.name + ".lock")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    while True:
+        try:
+            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+            break
+        except FileExistsError:
+            try:
+                if time.time() - lock.stat().st_mtime > timeout:
+                    lock.unlink(missing_ok=True)
+            except FileNotFoundError:
+                pass
+            await asyncio.sleep(0.1)
     try:
-        path.chmod(0o600)  # private keys: readable by you only
-    except OSError:
-        pass
+        yield
+    finally:
+        lock.unlink(missing_ok=True)
 
 
 async def resign(agent: Agent) -> None:
@@ -241,6 +310,15 @@ async def close_online(agent: Agent) -> None:
         await agent.transport.disconnect()
     except Exception:
         pass
+
+
+def main(run, description: str) -> None:
+    """Run an example from the command line. Exits with 0 if all its checks passed."""
+    offline = parse_args(description).offline
+    try:
+        sys.exit(0 if asyncio.run(run(offline))["ok"] else 1)
+    except KeyboardInterrupt:
+        sys.exit(130)
 
 
 def banner(title: str) -> None:

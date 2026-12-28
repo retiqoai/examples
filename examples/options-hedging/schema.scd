@@ -1,6 +1,6 @@
 {
 	"name": "OptionsHedgingMemory",
-	"version": "2.0",
+	"version": "3.0",
 	"spaces": [],
 	"entities": [
 		{
@@ -18,7 +18,21 @@
 						{"name": "structure"},
 						{"name": "expiry"},
 						{"name": "contracts"},
-						{"name": "status"}
+						{"name": "status"},
+						{"name": "leaseId"}
+					]
+				},
+				{
+					"name": "SignOff",
+					"attributes": [
+						{"name": "decisionId"},
+						{"name": "version"},
+						{"name": "terms"},
+						{"name": "compliance"},
+						{"name": "risk"},
+						{"name": "volatility"},
+						{"name": "execution"},
+						{"name": "carriedOut"}
 					]
 				},
 				{
@@ -147,8 +161,58 @@
 						"kind",
 						"text"
 					]
+				},
+				{
+					"name": "ActionOrder",
+					"parameters": [
+						"decisionId",
+						"signOff",
+						"terms",
+						"leaseId",
+						"leaseToken"
+					]
+				},
+				{
+					"name": "ActionResult",
+					"parameters": [
+						"decisionId",
+						"leaseId",
+						"done",
+						"detail"
+					]
 				}
 			]
+		}
+	],
+	"predicates": [
+		{
+			"name": "everyReviewerSigned",
+			"description": "Each reviewer has signed this version of the decision, and it has not been carried out yet",
+			"definition": {
+				"all": [
+					{"entity": "SignOff", "attribute": "compliance", "equals": "APPROVE"},
+					{"entity": "SignOff", "attribute": "risk", "equals": "APPROVE"},
+					{"entity": "SignOff", "attribute": "volatility", "equals": "APPROVE"},
+					{"entity": "SignOff", "attribute": "execution", "equals": "APPROVE"},
+					{
+						"not": {"entity": "SignOff", "attribute": "carriedOut", "equals": "yes"}
+					}
+				]
+			}
+		}
+	],
+	"lease_rules": [
+		{
+			"name": "placeHedge",
+			"intent": "place_hedge",
+			"predicate": "everyReviewerSigned",
+			"template": {
+				"ttl_seconds": 60,
+				"single_use": true,
+				"max_uses": 1,
+				"requires_consensus": false
+			},
+			"priority": 100
 		}
 	]
 }

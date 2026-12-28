@@ -12,12 +12,18 @@ Each record is a RetiQo object instance, owned by the agent that wrote it:
 
 Other agents see these records through subscriptions, so every participant, including an
 agent that joins later, works from the same record of what was decided and why.
+
+The host asks the owner of a record for its values when somebody joins, and it deletes what an
+agent owned alone when that agent disappears. So a record needs an owner for as long as it is to be
+remembered: adopt() takes over the records of an agent that has left, and inherit() lines up for
+those of an agent that might crash. The author of a record stays the same in both cases.
 """
 import asyncio
 import hashlib
 import json
 from typing import Callable, Dict, Optional, Tuple
 
+from retiqo.exceptions import ObjectNotKnown
 from retiqo.rti.attribute_handle_set import AttributeHandleSetFactory
 from retiqo.rti.supplied_attributes import SuppliedAttributesFactory
 from retiqo.rti.supplied_parameters import SuppliedParametersFactory
@@ -26,6 +32,20 @@ from .ledger import (
     APPROVED, BLOCKED, MEMORY_CLASSES, MEMORY_INTERACTIONS, OPEN, PROPOSED, RESOLVED,
     Decision, DecisionLedger, DecisionPolicy, GateResult, Lesson, Objection, Outcome, Review,
 )
+
+
+# Every object has this attribute. Whoever owns it may delete the object. It cannot be looked up by name.
+RIGHT_TO_DELETE = 1
+
+
+async def attribute_handles(rti, the_class: int, names) -> Dict[str, int]:
+    names = list(names)
+    return dict(zip(names, await asyncio.gather(*(rti.get_attribute_handle(n, the_class) for n in names))))
+
+
+async def parameter_handles(rti, the_interaction: int, names) -> Dict[str, int]:
+    names = list(names)
+    return dict(zip(names, await asyncio.gather(*(rti.get_parameter_handle(n, the_interaction) for n in names))))
 
 
 class InstitutionalMemory:
@@ -45,32 +65,39 @@ class InstitutionalMemory:
         self._object_kinds: Dict[int, str] = {}
         # object name -> (kind, handle, values) for records this agent owns
         self._owned: Dict[str, Tuple[str, int, Dict[str, str]]] = {}
+        self._owned_names: Dict[int, str] = {}  # by handle
         self._class_by_handle: Dict[int, str] = {}
         self._objection_count = 0
+        # object handle -> (object name, latest values), for records of other agents
+        self._copies: Dict[int, Tuple[str, Dict[str, str]]] = {}
+        # Records this agent has asked for and does not own yet
+        self._awaited: set = set()
 
     # ----- setup ------------------------------------------------------------
 
     async def connect(self, request_existing: bool = True) -> None:
         """Resolve handles, publish and subscribe to every memory class."""
-        for kind, attributes in MEMORY_CLASSES.items():
+        async def declare_class(kind, attributes):
             handle = await self.rti.get_object_class_handle(f"ObjectRoot.{kind}")
             self.class_handles[kind] = handle
             self._class_by_handle[handle] = kind
-            self.attribute_handles[kind] = {
-                name: await self.rti.get_attribute_handle(name, handle) for name in attributes
-            }
+            self.attribute_handles[kind] = await attribute_handles(self.rti, handle, attributes)
+
+        async def declare_interaction(name, parameters):
+            handle = await self.rti.get_interaction_class_handle(f"InteractionRoot.{name}")
+            self.interaction_handles[name] = handle
+            self.parameter_handles[name] = await parameter_handles(self.rti, handle, parameters)
+            await self.rti.publish_interaction_class(handle)
+            await self.rti.subscribe_interaction_class(handle)
+
+        # Each of these is a question to the host. Asked at the same time, they take one round trip.
+        await asyncio.gather(*(declare_class(k, a) for k, a in MEMORY_CLASSES.items()),
+                             *(declare_interaction(n, p) for n, p in MEMORY_INTERACTIONS.items()))
+        # Only now, when every handle is known: from here on the host reports existing records
+        for kind, handle in self.class_handles.items():
             handle_set = AttributeHandleSetFactory.create(list(self.attribute_handles[kind].values()))
             await self.rti.publish_object_class(handle, handle_set)
             await self.rti.subscribe_object_class_attributes(handle, handle_set)
-
-        for name, parameters in MEMORY_INTERACTIONS.items():
-            handle = await self.rti.get_interaction_class_handle(f"InteractionRoot.{name}")
-            self.interaction_handles[name] = handle
-            self.parameter_handles[name] = {
-                p: await self.rti.get_parameter_handle(p, handle) for p in parameters
-            }
-            await self.rti.publish_interaction_class(handle)
-            await self.rti.subscribe_interaction_class(handle)
 
         if request_existing:
             # Ask current owners to send their latest values, so an agent that joins
@@ -200,7 +227,7 @@ class InstitutionalMemory:
         }
 
     async def wait_for(self, predicate: Callable[[DecisionLedger], bool],
-                       timeout: float = 10.0, interval: float = 0.05) -> None:
+                       timeout: float = 30.0, interval: float = 0.02) -> None:
         """Wait until other agents' records have arrived and the predicate holds.
         Raises TimeoutError if they do not arrive in time."""
         deadline = asyncio.get_running_loop().time() + timeout
@@ -216,12 +243,63 @@ class InstitutionalMemory:
                     "check that every agent joined the same execution and subscribed")
             await asyncio.sleep(interval)
 
+    # ----- taking over records ----------------------------------------------
+
+    def _records_of(self, agent_name: str) -> list:
+        """Handles of the decisions, lessons and outcomes that this agent wrote."""
+        found = []
+        for handle, (_, values) in self._copies.items():
+            decision = self.ledger.decisions.get(values.get("decisionId", ""))
+            author = {"Decision": values.get("proposedBy"), "Lesson": values.get("learnedBy"),
+                      "Outcome": decision.proposed_by if decision else None}.get(self._object_kinds[handle])
+            if author == agent_name:
+                found.append(handle)
+        return found
+
+    async def adopt(self, agent_name: str) -> int:
+        """Become the owner of the records of an agent that has left. Returns how many."""
+        return await self._ask_for(self._records_of(agent_name), self.rti.attribute_ownership_acquisition_if_available)
+
+    async def inherit(self, agent_name: str) -> int:
+        """Line up for the records of an agent that is still there. The host hands them over when
+        that agent leaves or its connection is lost. Returns how many."""
+        async def line_up(handle, attributes):
+            await self.rti.attribute_ownership_acquisition(handle, attributes, b"heir")
+
+        return await self._ask_for(self._records_of(agent_name), line_up)
+
+    async def _ask_for(self, handles, ask) -> int:
+        self._awaited.update(handles)
+        for handle in handles:
+            attributes = list(self.attribute_handles[self._object_kinds[handle]].values())
+            await ask(handle, AttributeHandleSetFactory.create(attributes + [RIGHT_TO_DELETE]))
+        return len(handles)
+
+    async def taken_over(self, timeout: float) -> bool:
+        """Wait until this agent owns all it asked for."""
+        deadline = asyncio.get_running_loop().time() + timeout
+        while self._awaited and asyncio.get_running_loop().time() < deadline:
+            await asyncio.sleep(0.05)
+        return not self._awaited
+
     # ----- callbacks, forwarded by MemoryActor ------------------------------
 
-    def on_discover(self, the_object: int, the_object_class: int) -> None:
+    def on_discover(self, the_object: int, the_object_class: int, object_name: str) -> None:
         kind = self._class_by_handle.get(the_object_class)
         if kind:
             self._object_kinds[the_object] = kind
+            self._copies.setdefault(the_object, (object_name, {}))
+
+    async def on_acquired(self, the_object: int) -> None:
+        """The host made this agent the owner of a record it asked for."""
+        if the_object in self._awaited:
+            name, values = self._copies.pop(the_object)
+            kind = self._object_kinds[the_object]
+            self._owned[name] = (kind, the_object, values)
+            self._owned_names[the_object] = name
+            # The host keeps the values of the current owner, so say them once
+            await self._send_values(kind, the_object, values, tag=b"adopted")
+            self._awaited.discard(the_object)
 
     def on_reflect(self, the_object: int, the_attributes) -> None:
         kind = self._object_kinds.get(the_object)
@@ -232,13 +310,18 @@ class InstitutionalMemory:
         for handle, raw in the_attributes:
             if handle in names:
                 values[names[handle]] = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
+        if the_object in self._copies:
+            self._copies[the_object][1].update(values)
         self.ledger.ingest(kind, values)
 
     async def on_provide(self, the_object: int) -> None:
         """Another agent asked for current values; resend the record if we own it."""
-        for kind, handle, values in self._owned.values():
-            if handle == the_object:
-                await self._send_values(kind, handle, values, tag=b"provide")
+        name = self._owned_names.get(the_object)
+        if name:
+            try:
+                await self._send_values(*self._owned[name], tag=b"provide")
+            except ObjectNotKnown:
+                pass  # deleted in the meantime
 
     # ----- internals --------------------------------------------------------
 
@@ -246,6 +329,7 @@ class InstitutionalMemory:
         name = f"{kind}:{key}"
         handle = await self.rti.register_object_instance(self.class_handles[kind], name)
         self._owned[name] = (kind, handle, dict(values))
+        self._owned_names[handle] = name
         self._object_kinds[handle] = kind
         self.ledger.ingest(kind, values)
         await self._send_values(kind, handle, values, tag=kind.lower().encode())

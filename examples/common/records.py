@@ -1,43 +1,73 @@
 # Copyright 2026 Loreum Digital Inc
 # SPDX-License-Identifier: Apache-2.0
 """
-Write domain records (purchase orders, shipments, payments...) next to the decision record.
+Domain records (purchase orders, shipments, payments...) next to the decision record.
 
-Each domain record carries the decisionId that authorized it, so anyone reading the
-operational state can trace it back to who decided, who reviewed and why.
+Each domain record carries the decisionId that authorized it and the leaseId it was carried out
+with, so anyone reading the operational state can trace it back to who decided, who reviewed and why.
 """
 from typing import Dict, List
 
 from retiqo.rti.attribute_handle_set import AttributeHandleSetFactory
 from retiqo.rti.supplied_attributes import SuppliedAttributesFactory
 
+from .memory import attribute_handles
+from .runtime import Agent
+
 
 class DomainRecords:
-    def __init__(self, rti) -> None:
-        self.rti = rti
-        self._classes: Dict[str, int] = {}
-        self._attributes: Dict[str, Dict[str, int]] = {}
-        self._objects: Dict[str, int] = {}
+    """One agent's access to one class of domain records."""
 
-    async def declare(self, class_name: str, attributes: List[str]) -> None:
-        """Publish a domain object class so this agent can write it."""
-        handle = await self.rti.get_object_class_handle(f"ObjectRoot.{class_name}")
-        self._classes[class_name] = handle
-        self._attributes[class_name] = {
-            name: await self.rti.get_attribute_handle(name, handle) for name in attributes
-        }
-        await self.rti.publish_object_class(
-            handle, AttributeHandleSetFactory.create(list(self._attributes[class_name].values()))
-        )
+    def __init__(self, agent: Agent, class_name: str, attributes: List[str]) -> None:
+        self.rti = agent.rti
+        self.class_name = class_name
+        self.names = attributes
+        self.records: Dict[str, Dict[str, str]] = {}  # by object name, as far as this agent can see
+        self._objects: Dict[int, str] = {}
+        self._mine: Dict[int, str] = {}
+        agent.actor.listeners.append(self)
 
-    async def write(self, class_name: str, object_name: str, values: Dict[str, str]) -> int:
-        """Create the record on first write, then update it."""
-        if object_name not in self._objects:
-            self._objects[object_name] = await self.rti.register_object_instance(
-                self._classes[class_name], object_name
-            )
+    async def open(self, write: bool) -> "DomainRecords":
+        """Write the records, or read them."""
+        self._class = await self.rti.get_object_class_handle(f"ObjectRoot.{self.class_name}")
+        self._attributes = await attribute_handles(self.rti, self._class, self.names)
+        everything = AttributeHandleSetFactory.create(list(self._attributes.values()))
+        if write:
+            await self.rti.publish_object_class(self._class, everything)
+        else:
+            await self.rti.subscribe_object_class_attributes(self._class, everything)
+            await self.rti.request_class_attribute_value_update(self._class, everything)
+        return self
+
+    async def write(self, object_name: str, values: Dict[str, str]) -> None:
+        handle = await self.rti.register_object_instance(self._class, object_name)
+        self._mine[handle] = object_name
+        self.records[object_name] = {k: str(v) for k, v in values.items()}
+        await self._send(handle)
+
+    async def _send(self, handle: int) -> None:
         supplied = SuppliedAttributesFactory.create()
-        for name, value in values.items():
-            supplied.add(self._attributes[class_name][name], str(value).encode("utf-8"))
-        await self.rti.update_attribute_values(self._objects[object_name], supplied, class_name.encode())
-        return self._objects[object_name]
+        for name, value in self.records[self._mine[handle]].items():
+            supplied.add(self._attributes[name], value.encode("utf-8"))
+        await self.rti.update_attribute_values(handle, supplied, self.class_name.encode())
+
+    # Callbacks, forwarded by MemoryActor
+
+    def on_discover(self, the_object: int, the_object_class: int, object_name: str) -> None:
+        if the_object_class == getattr(self, "_class", None):
+            self._objects[the_object] = object_name
+            self.records.setdefault(object_name, {})
+
+    def on_reflect(self, the_object: int, the_attributes) -> None:
+        if the_object in self._objects:
+            names = {handle: name for name, handle in self._attributes.items()}
+            self.records[self._objects[the_object]].update(
+                {names[h]: bytes(v).decode() for h, v in the_attributes if h in names})
+
+    async def on_provide(self, the_object: int) -> None:
+        if the_object in self._mine:
+            await self._send(the_object)
+
+    def on_answer(self, the_object: int, got_it: bool) -> None: pass
+    def on_owner(self, the_object: int, the_attribute: int, the_owner) -> None: pass
+    def on_interaction(self, interaction_class: int, the_interaction) -> None: pass

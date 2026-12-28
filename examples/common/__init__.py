@@ -8,12 +8,13 @@ from .ledger import (
 )
 from .memory import InstitutionalMemory
 from .records import DomainRecords
-from .runtime import Agent, ExecutionSession, Settings, banner, parse_args
+from .checks import Checks
+from .runtime import Agent, ExecutionSession, Settings, banner, main, parse_args
 
 __all__ = [
     "APPROVE", "APPROVED", "BLOCKED", "CONCERN", "REJECT",
     "MEMORY_CLASSES", "MEMORY_INTERACTIONS",
-    "Agent", "DecisionLedger", "DecisionPolicy", "DomainRecords", "ExecutionSession",
+    "Agent", "Checks", "DecisionLedger", "DecisionPolicy", "DomainRecords", "ExecutionSession",
     "GateResult", "InstitutionalMemory", "MemoryActor", "MinimalActor", "Settings",
-    "banner", "parse_args",
+    "banner", "main", "parse_args",
 ]
