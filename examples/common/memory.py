@@ -93,21 +93,21 @@ class InstitutionalMemory:
         # Each of these is a question to the host. Asked at the same time, they take one round trip.
         await asyncio.gather(*(declare_class(k, a) for k, a in MEMORY_CLASSES.items()),
                              *(declare_interaction(n, p) for n, p in MEMORY_INTERACTIONS.items()))
-        # Only now, when every handle is known: from here on the host reports existing records
-        for kind, handle in self.class_handles.items():
-            handle_set = AttributeHandleSetFactory.create(list(self.attribute_handles[kind].values()))
-            await self.rti.publish_object_class(handle, handle_set)
-            await self.rti.subscribe_object_class_attributes(handle, handle_set)
-
-        if request_existing:
+        async def open_class(kind, handle):
+            attributes = AttributeHandleSetFactory.create(list(self.attribute_handles[kind].values()))
+            await self.rti.publish_object_class(handle, attributes)
+            await self.rti.subscribe_object_class_attributes(handle, attributes)
+            if not request_existing:
+                return
             # Ask current owners to send their latest values, so an agent that joins
             # late starts from the full record instead of an empty one.
-            for kind, handle in self.class_handles.items():
-                attrs = AttributeHandleSetFactory.create(list(self.attribute_handles[kind].values()))
-                try:
-                    await self.rti.request_class_attribute_value_update(handle, attrs)
-                except Exception as exc:  # the call is advisory; carry on without it
-                    self.log(f"[{self.agent_name}] could not request existing {kind} records: {exc}")
+            try:
+                await self.rti.request_class_attribute_value_update(handle, attributes)
+            except Exception as exc:  # the call is advisory; carry on without it
+                self.log(f"[{self.agent_name}] could not request existing {kind} records: {exc}")
+
+        # Only now, when every handle is known: from here on the host reports existing records
+        await asyncio.gather(*(open_class(k, h) for k, h in self.class_handles.items()))
 
     # ----- writing records --------------------------------------------------
 
