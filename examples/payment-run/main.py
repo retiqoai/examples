@@ -45,6 +45,8 @@ from retiqo.rti.supplied_attributes import SuppliedAttributesFactory  # noqa: E4
 from retiqo.rti.supplied_parameters import SuppliedParametersFactory  # noqa: E402
 
 from common.actor import MinimalActor  # noqa: E402
+from common.checks import not_for_this_role  # noqa: E402
+from common.rights import Rights  # noqa: E402
 from common.runtime import ExecutionSession, Settings, banner, issuer_of, resign, close_online  # noqa: E402
 
 SCHEMA = json.loads((EXAMPLE_DIR / "schema.scd").read_text())
@@ -176,7 +178,9 @@ class SharedStateActor(MinimalActor):
 class Agent:
     """One member of the department. Subclasses say what it writes and does."""
 
-    #: What this agent may write, by class
+    #: Its role in the contract, which decides what the host lets it write, send and hear
+    role = ""
+    #: What it writes, by class
     writes: Dict[str, List[str]] = {}
     hears: List[str] = []
 
@@ -200,11 +204,13 @@ class Agent:
 
     # Connecting
 
-    async def join(self, session: ExecutionSession, create: bool) -> None:
-        self.rti, self.transport, public_key = await session.connect(self.name)
+    async def join(self, session: ExecutionSession, create: bool, twin_of: Optional["Agent"] = None) -> None:
+        """twin_of: connect the same agent of the pool once more, in another role"""
+        self.rti, self.transport, public_key = await session.connect(self.name, session.slot_of(twin_of.name) if twin_of else None)
         if create:
             await self.rti.create_state_channel_execution(session.execution_name, session.settings.contract_id(session.example))
-        await self.rti.join_state_channel_execution(self.name, session.execution_name, public_key, self.actor)
+        await session.join_as(self.rti, self.role, self.name, public_key, self.actor)
+        rights = Rights(session.schema_text, self.role)
         self.joined_at = time.perf_counter()
         self.device_id = json.loads(await self.rti.get_self())["device_id"]
         self.class_handle, self.attribute = {}, {}
@@ -219,7 +225,8 @@ class Agent:
             self.parameter[kind] = {p: await self.rti.get_parameter_handle(p, handle) for p in parameters}
             self.interaction_names[handle] = kind
             self.parameter_names[kind] = {h: p for p, h in self.parameter[kind].items()}
-            await self.rti.publish_interaction_class(handle)
+            if rights.sends(kind):
+                await self.rti.publish_interaction_class(handle)
             if kind in self.hears:
                 await self.rti.subscribe_interaction_class(handle)
         for cls, attributes in self.writes.items():
@@ -390,6 +397,7 @@ class Agent:
 
 class Intake(Agent):
     """Registers what the vendors send."""
+    role = "intake"
     writes = {"Invoice": sorted(INTAKE_WRITES)}
 
     async def bring_in(self, seconds: float) -> None:
@@ -406,6 +414,7 @@ class Intake(Agent):
 
 class Matcher(Agent):
     """Compares each invoice with the order and the goods received."""
+    role = "matcher"
     writes = {"PurchaseOrder": CLASSES["PurchaseOrder"], "Invoice": ["match", "matchNote"], "Exception": CLASSES["Exception"]}
 
     async def open_books(self) -> None:
@@ -437,6 +446,7 @@ class Matcher(Agent):
 
 class VendorDesk(Agent):
     """Keeps the vendors' bank details, and calls back before it believes a change."""
+    role = "vendor-desk"
     writes = {"Vendor": CLASSES["Vendor"], "Invoice": ["bankCheck", "bankNote"], "Exception": CLASSES["Exception"]}
     hears = ["VendorMessage"]
 
@@ -473,6 +483,7 @@ class VendorDesk(Agent):
 
 class Controller(Agent):
     """Approves what the others found in order."""
+    role = "controller"
     writes = {"Invoice": ["approval", "approvalNote"]}
 
     def wants(self, invoice) -> bool:
@@ -488,6 +499,7 @@ class Controller(Agent):
 
 class Cfo(Agent):
     """Signs large payments. Joins in the middle of the run and catches up from the shared state."""
+    role = "cfo"
     writes = {"Invoice": ["secondApproval"]}
 
     def wants(self, invoice) -> bool:
@@ -503,6 +515,7 @@ class Cfo(Agent):
 
 class Treasury(Agent):
     """Pays. Two of them compete for the same invoices."""
+    role = "treasury"
     writes = {"Invoice": ["payment", "paidBy"]}
     hears = ["PaymentRefused"]
     BATCH = 3
@@ -613,6 +626,7 @@ class Treasury(Agent):
 
 class Bank(Agent):
     """Stands for the bank's side: moves money only against a lease, which it checks itself."""
+    role = "bank"
     writes = {"Payment": CLASSES["Payment"]}
     hears = ["PaymentInstruction"]
 
@@ -836,7 +850,9 @@ class PaymentRun:
             try:
                 await action
                 self.check(what, False, "it was allowed")
-            except expected as exc:
+            except Exception as exc:
+                if not isinstance(exc, expected) and not not_for_this_role(exc):
+                    raise
                 self.check(what, True, "the host refuses" + (f": {exc}" if str(exc) else ""))
 
         over_billed, forged_account = by_kind["over-billed"], by_kind["account changed by a fraudster"]
@@ -862,22 +878,38 @@ class PaymentRun:
         await refused("A lease of another agent cannot be used", thief.rti.use_lease(colleague), LeaseDenied)
 
         # An invoice of its own, with every box ticked
-        await thief.rti.publish_object_class(thief.class_handle["Invoice"], thief._set("Invoice", CLASSES["Invoice"]))
+        await refused("A payment agent cannot register an invoice",
+                      thief.rti.publish_object_class(thief.class_handle["Invoice"], thief._set("Invoice", CLASSES["Invoice"])),
+                      AttributeNotOwned)
+        # The attacker's agent has all the roles, because every agent of the pool has. So it joins once more for each of them.
+        # It waits until nobody is at work any more.
+        for agent in (self.matcher, self.desk, self.controller, self.cfo, thief):
+            agent.stop()
         name = "INV-9999"
-        await thief.register("Invoice", name, {
-            "invoiceNumber": "V-01/99999", "vendorId": "V-01", "poNumber": "PO-9999", "amount": 49_000, "currency": "EUR",
-            "account": ATTACKERS_ACCOUNT, "match": "matched", "bankCheck": "confirmed", "approval": "approved", "payment": "claimed"})
+        twins = [role(self, f"{thief.name} as {role.role}") for role in (Intake, Matcher, VendorDesk, Controller)]
         try:
-            lease = json.loads(await thief.rti.request_lease(INTENT, "", name))
-            await self.until(lambda: self.bank.invoice(name).get("payment"), 20, "the forged invoice to arrive")
-            reason = await thief.instruct(name, 49_000, ATTACKERS_ACCOUNT, lease)
-            self.check("An invoice that intake never registered is not paid", reason is not None, reason)
-        except LeaseDenied as exc:
-            self.check("An invoice that intake never registered is not paid", True, str(exc))
-        await thief.rti.delete_object_instance(thief.handles[name], b"")
-        thief.names.pop(thief.handles[name], None)
-        thief.state["Invoice"].pop(name, None)
-        await self.until(lambda: name not in self.cfo.state["Invoice"], 20, "the forged invoice to disappear")
+            for twin in twins:
+                await twin.join(self.session, create=False, twin_of=thief)
+            registrar, *others = twins
+            await registrar.register("Invoice", name, {
+                "invoiceNumber": "V-01/99999", "vendorId": "V-01", "poNumber": "PO-9999", "amount": 49_000, "currency": "EUR",
+                "account": ATTACKERS_ACCOUNT})
+            for twin, attribute, value in zip(others + [thief], ("match", "bankCheck", "approval", "payment"),
+                                              ("matched", "confirmed", "approved", "claimed")):
+                await self.until(lambda: name in twin.handles, 20, "the forged invoice to arrive")
+                if not await twin.claim("Invoice", name, [attribute]):
+                    raise RuntimeError(f"{twin.name} did not get {attribute} of {name}")
+                await twin.write("Invoice", name, {attribute: value})
+            await refused("No lease for an invoice that one agent registered, checked and approved, in whatever roles",
+                          thief.rti.request_lease(INTENT, "", name), LeaseDenied)
+            await registrar.rti.delete_object_instance(registrar.handles[name], b"")
+        finally:
+            for twin in twins:
+                twin.stop()
+                if twin.transport is not None:
+                    await resign(twin)
+                    await close_online(twin)
+        await self.until(lambda: all(name not in a.state["Invoice"] for a in self.team), 20, "the forged invoice to disappear")
 
     # The result
 

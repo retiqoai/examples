@@ -34,7 +34,7 @@ from retiqo.rti.supplied_attributes import SuppliedAttributesFactory
 
 from .checks import AttributeNotOwned, Checks, DeleteRightNotHeld
 from .clearing import CARRIED_OUT, SHEET_FIELDS, Desk, Executor, LeaseDenied, field_of
-from .ledger import APPROVE, APPROVED, REJECT, DecisionPolicy
+from .ledger import APPROVE, APPROVED, AUDITOR, EXECUTOR, PROPOSER, REJECT, DecisionPolicy
 from .records import DomainRecords
 from .runtime import Agent, ExecutionSession
 
@@ -127,12 +127,12 @@ async def run_loop(scenario: Scenario, example_dir: Path, offline: bool, use_mem
     metrics: List[RoundMetrics] = []
     acting: Optional[Acting] = None
     try:
-        proposer = await session.join(scenario.proposer.name, scenario.proposer.actor_type)
-        reviewers = [(await session.join(p.name, p.actor_type), p.role) for p in scenario.reviewers]
+        proposer = await session.join(scenario.proposer.name, scenario.proposer.actor_type, PROPOSER)
+        reviewers = [(await session.join(p.name, p.actor_type, p.role), p.role) for p in scenario.reviewers]
         chat = Chat(enabled=conversation)
         if conversation:
             # A listener that only reads: it prints every message exactly as RetiQo delivered it.
-            listener = await session.join("desk-log", "TranscriptListener")
+            listener = await session.join("desk-log", "TranscriptListener", AUDITOR)
             listener.actor.on_message = print_message
         if checks is not None:
             acting = await Acting(scenario, session, checks, say, chat).open(proposer, reviewers)
@@ -167,7 +167,7 @@ async def _replace_proposer(session: ExecutionSession, scenario: Scenario, old: 
     header(f"\n--- {old.name} {'crashes; its standby' if crash else 'is replaced by'} {name} "
            f"{'takes over' if crash else '(new model, no local context)'} ---")
     # The host accepts each actor type once, and the old agent leaves only after the handover
-    new = await session.join(name, scenario.proposer.actor_type + "V2")
+    new = await session.join(name, scenario.proposer.actor_type + "V2", PROPOSER)
     new.memory.log = lambda *_: None
     known, decided = len(old.memory.ledger.lessons_by_id), len(old.memory.ledger.decisions)
     await new.memory.wait_for(lambda l: len(l.lessons_by_id) >= known and len(l.decisions) >= decided
@@ -335,7 +335,7 @@ class Acting:
         await self.admit(proposer, SHEET_FIELDS, "ActionResult")
         for agent, role in reviewers:
             await self.admit(agent, [field_of(role)])
-        agent = await self.session.join(self.scenario.executor.name, self.scenario.executor.actor_type)
+        agent = await self.session.join(self.scenario.executor.name, self.scenario.executor.actor_type, EXECUTOR)
         desk = await self.admit(agent, [CARRIED_OUT], "ActionOrder")
         class_name, attributes, _ = self.scenario.domain_record
         self.records = await DomainRecords(agent, class_name, attributes + ["leaseId"]).open(write=True)
@@ -380,7 +380,7 @@ class Acting:
         return answer["detail"]
 
     async def attack(self, proposer: Agent, reviewers) -> None:
-        """The proposer has a valid login and wants to do without the others."""
+        """The proposer has a valid login and wants to do without the others. Its agent even has all their roles."""
         checks, action, desk, rti = self.checks, self.scenario.action, self.desks[proposer.name], proposer.rti
         ledger = proposer.memory.ledger
         decision_id, lease = list(self.leases.items())[-1]
@@ -399,24 +399,34 @@ class Acting:
         await checks.refused("The proposer cannot turn a reviewer's no into a yes",
                              rti.update_attribute_values(review, verdict, b""), AttributeNotOwned)
         await checks.refused("The proposer cannot delete a review", rti.delete_object_instance(review, b""), DeleteRightNotHeld)
-        signed = desk.sheets[sheet]
-        got_it = await desk.take(signed, field_of(self.roles[0]))
-        checks.check("Nobody can take a reviewer's signature", not got_it, "the field stays with its owner" if not got_it else "")
+        await checks.refused("The proposer cannot sign for a reviewer", self._take(desk, sheet, self.roles[0]), AttributeNotOwned)
 
-        # A decision nobody reviewed, on a sheet it signs itself
+        # A decision nobody reviewed. The proposer signs it itself: it joins once more for each reviewer, in that role.
         forged = f"{self.scenario.decision_prefix}-FORGED-{uuid.uuid4().hex[:4]}"
         sheet = await desk.lay_out(forged, 1, terms)
-        handle = desk.sheets[sheet]
-        for role in self.roles:
-            await desk.take(handle, field_of(role))
-        await desk._write(handle, {field_of(role): APPROVE for role in self.roles})
-        what = f"{self.scenario.executor.name} does not act on signatures the proposer made itself"
+        twins: List[Agent] = []
         try:
-            answer = await desk.order(forged, sheet, terms, await desk.lease(action, sheet))
-            checks.check(what, not answer["done"], answer["detail"])
-        except LeaseDenied as exc:
-            checks.check(what, True, f"the host refuses: {exc}")
-        await rti.delete_object_instance(handle, b"")
+            for number, role in enumerate(self.roles):
+                twin = await self.session.join(f"{proposer.name}-as-{role}", f"{self.scenario.proposer.actor_type}Twin{number}",
+                                               role, twin_of=proposer)
+                twin.memory.log = lambda *_: None
+                twins.append(twin)
+                await (await Desk(twin, self.roles).open([field_of(role)], "")).sign(role, forged, 1, terms)
+            what = "One agent cannot sign for everybody, not even with all their roles"
+            try:
+                answer = await desk.order(forged, sheet, terms, await desk.lease(action, sheet))
+                checks.check(what, False, "the host issued a lease" + ("" if answer["done"] else f", but {answer['detail']}"))
+            except LeaseDenied as exc:
+                checks.check(what, True, f"the host refuses: {exc}")
+        finally:
+            for twin in twins:
+                await self.session.dismiss(twin)
+        await rti.delete_object_instance(desk.sheets[sheet], b"")
+
+    @staticmethod
+    async def _take(desk: Desk, sheet: str, role: str) -> None:
+        if not await desk.take(desk.sheets[sheet], field_of(role)):
+            raise AttributeNotOwned("the field stays with its owner")
 
     async def audit(self, proposer: Agent) -> None:
         """An agent that joins last has to find everything, whoever wrote it and is gone by now."""
@@ -439,7 +449,7 @@ class Acting:
                 info = json.loads(await proposer.rti.get_object_info(one))
                 checks.check("They still name their author", info["author"] == old.device_id, f"the host's word, not the record's")
 
-        auditor = await self.session.join("auditor", "Auditor")
+        auditor = await self.session.join("auditor", "Auditor", AUDITOR)
         auditor.memory.log = lambda *_: None
         class_name, attributes, _ = scenario.domain_record
         found = await DomainRecords(auditor, class_name, attributes + ["leaseId"]).open(write=False)

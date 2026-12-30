@@ -10,7 +10,7 @@ In each example, a proposing agent works through a series of real decisions (qua
 
 Each example then replays the same decisions **without** the shared record, as a control.
 
-The record can be trusted because no agent can rewrite another's: each decision, review, objection and lesson is owned by the agent that wrote it, and every operational record traces back to the decision that authorized it.
+The record can be trusted because no agent can rewrite another's: the contract says which role may write what, each decision, review, objection and lesson is owned by the agent that wrote it, and every operational record traces back to the decision that authorized it.
 
 What is approved is then carried out by another agent, and only with a **lease**: a permission that the host issues when every reviewer has signed. At the end of each run the proposing agent tries to get around that, and the example prints what held and what did not.
 
@@ -39,18 +39,21 @@ From the offline runs. The scenarios are illustrative: the cases and rules are s
 | [options-hedging](examples/options-hedging/) | Weekly option hedges on a trading desk | Delta sizing, event-volatility structures, illiquid expiries, restricted names and their proxies, proxy betas |
 | [performance-test](examples/performance-test/) | (benchmark) | How fast records reach other agents, and whether all of them do |
 | [payment-run](examples/payment-run/) | A month-end supplier payment run | Nothing: it tests a host. Leases, ownership, a crash and an attack, with a list of passed checks at the end |
+| [two-suppliers](examples/two-suppliers/) | One order that needs three companies | Nothing: it shows work between companies. A buyer and two suppliers, each with its own account, program and agent |
 
 ## The shared state model
 
-Every example except payment-run uses the same record types, defined once in [`examples/common/ledger.py`](examples/common/ledger.py) and declared in each `schema.scd`:
+Every example except payment-run and two-suppliers uses the same record types, defined once in [`examples/common/ledger.py`](examples/common/ledger.py) and declared in each `schema.scd`:
 
-| Record | Written by | Holds |
+| Record | Who may write it | Holds |
 |---|---|---|
-| **Decision** | the proposing agent | subject, proposal, structured terms, rationale, status, version, and the lessons applied up front |
-| **Review** | each reviewer | role, verdict (`APPROVE`, `CONCERN` or `REJECT`), note, and the version reviewed |
-| **Objection** | whoever objects | the check that failed, the reason, whether it blocks, and how it was resolved |
-| **Outcome** | whoever observes the result | expected vs observed, variance, and what was learned |
-| **Lesson** | whoever learned it | the check, the facts it needs (as JSON), a one-line summary, and the decision that taught it |
+| **Decision** | `proposer` | subject, proposal, structured terms, rationale, status, version, and the lessons applied up front |
+| **Review** | the reviewers | role, verdict (`APPROVE`, `CONCERN` or `REJECT`), note, and the version reviewed |
+| **Objection** | the reviewers | the check that failed, the reason, whether it blocks, and how it was resolved |
+| **Outcome** | `proposer` | expected vs observed, variance, and what was learned |
+| **Lesson** | `proposer` | the check, the facts it needs (as JSON), a one-line summary, and the decision that taught it |
+
+Each `schema.scd` has the roles `proposer`, one for each reviewer, such as `finance` or `legal`, `executor` for the agent that acts, and `auditor`, which reads everything and may change nothing. The host enforces what each may do. An agent says which of its roles it takes when it joins an execution.
 
 Agents can also message each other about a decision (`AgentMessage` interactions); the [options-hedging](examples/options-hedging/) example prints that conversation as a transcript.
 
@@ -67,11 +70,13 @@ Records need somebody who looks after them: an agent that joins gets the values 
 [`examples/common/clearing.py`](examples/common/clearing.py) is what makes an approval count:
 
 1. For each version of a decision the proposer lays out a **SignOff** sheet, with one field for each reviewer. Its name contains a hash of the exact terms.
-2. A reviewer that approves takes its own field and signs. The host gives a field to one agent only, and nobody else can write to it.
-3. The proposer asks the host for a lease for that sheet. The rule in `schema.scd` holds only if every reviewer has signed and it was not carried out yet.
+2. A reviewer that approves takes its own field and signs. By the contract only its role may write that field, and the host gives it to one agent only.
+3. The proposer asks the host for a lease for that sheet. The rule in `schema.scd` holds only if every reviewer has signed, they and the proposer are different agents, and it was not carried out yet.
 4. An executing agent (a bank, an ERP system, a broker) gets the order with the lease. It checks the lease with the host's public keys, as somebody without a RetiQo account would, compares the terms with the hash, asks the host who owns each signature, and only then acts.
 
-The last question matters. A lease rule looks at what a field says, not at who wrote it, so an agent could lay out a sheet and sign every field itself. Each example tries that.
+"Different agents" matters. An agent can have several roles, and here every agent has all of them, so that the same few can play in every example. Such an agent could join once in the role of each reviewer and sign everything itself. Each example tries that, and the host issues no lease. In a system of your own, give an agent only the roles it needs.
+
+The last question matters too: the contract says which roles have to sign, but only the executing agent knows which agents those are meant to be.
 
 ## How the learning loop works
 
@@ -96,7 +101,7 @@ cd retiqo-examples
 pipenv install --dev    # creates the virtualenv, installs the SDK and pytest
 pipenv shell            # activates it; later commands in this repo assume you're inside
 
-# Run an example offline (all but payment-run)
+# Run an example offline (all but payment-run and two-suppliers)
 python examples/enterprise-multi-agent/main.py --offline
 
 # Run the tests (offline, no host needed)
@@ -107,7 +112,7 @@ Without `pipenv shell`, prefix commands with `pipenv run` (for example `pipenv r
 
 ### The RetiQo Python SDK
 
-The examples are built on the [RetiQo Python SDK](https://github.com/retiqoai/retiqo_sdk) (package `retiqo`), a separate library. It is published on [PyPI](https://pypi.org/project/retiqo/), and `pipenv install` installs it for you. The examples need version 0.4.1 or later: with earlier versions, agents that disconnect stay listed until the host gives up on them. It is needed even for offline runs, because the agents use its actor interface.
+The examples are built on the [RetiQo Python SDK](https://github.com/retiqoai/retiqo_sdk) (package `retiqo`), a separate library. It is published on [PyPI](https://pypi.org/project/retiqo/), and `pipenv install` installs it for you. The examples need version 0.6.0 or later: with it, an agent says which of its roles it takes. The SDK is needed even for offline runs, because the agents use its actor interface.
 
 To add the SDK to your own project:
 
@@ -125,10 +130,11 @@ Offline runs need nothing else. To run the same examples on RetiQo infrastructur
 
 1. **Create an application.** *Applications → Create Application.* Give it a name (for example "RetiQo examples") and copy its ID.
 2. **Deploy it to your instance host.** Open the application and add an *App Deployment* for the instance your host URL points to. Agents can't open a channel for an application that isn't deployed to that instance.
-3. **Create the agents.** *Agents → Register agent*, once per agent, in the application from step 1. Any name will do, and you can leave the agent type unspecified.
+3. **Create the agents.** *Agents → Register agent*, once per agent, in the application from step 1. Any name will do. Leave out the roles: step 5 adds them.
 
    Create **8**. The largest example uses 8 agents at once, and agents are reused across examples and runs. Copy each agent's enrollment token: open the agent and choose *Create enrollment token*. It is shown once and works once, within 7 days.
-4. **Create a contract for each example you want to run.** Open the application and add a contract, pasting that example's `schema.scd` as its State Channel Definition, and copy its ID. When a new version of this repository changes a `schema.scd`, paste it into the same contract again.
+4. **Create a contract for each example you want to run.** Open the application and add a contract, pasting that example's `schema.scd` as its State Channel Definition, and copy its ID. When a new version of this repository changes a `schema.scd`, paste it into the same contract again: the examples check that the portal has the same one.
+5. **Give the agents their roles.** On the page of each contract, choose *Give roles to agents*, then *All roles* and *All agents*. An agent can have many roles; in each execution it takes one of them. New roles count from the next time an agent joins.
 
 Then, in the repository:
 
@@ -153,6 +159,10 @@ done; wait
 
 Each run takes longer that way. Run the performance test alone if you want to use its figures.
 
+### Three companies
+
+In the examples above, one company runs every agent. In [two-suppliers](examples/two-suppliers/) there are three: a buyer hosts the execution and invites two suppliers, who join with accounts, agents and programs of their own. Its settings are kept apart from the ones here, and [its README](examples/two-suppliers/README.md#set-it-up) takes each company through the portal. The soak test leaves it out.
+
 ### Soak test: an hour of work
 
 [`tools/soak.py`](tools/soak.py) shows whether a host stays correct, and as fast, over time. It repeats the examples for an hour, two at a time, and keeps one more execution open all along, in which records change five times a second and the readers are compared with the writer every minute.
@@ -176,12 +186,12 @@ examples/
   <example>/README.md      what the example shows
 tests/                     offline tests for the shared state model, schemas and every example
 tools/soak.py               repeats the examples against a host for an hour
-tools/sync_memory_schema.py  keeps the memory classes identical in every schema.scd
+tools/sync_memory_schema.py  keeps the memory classes, and who may write them, identical in every schema.scd
 ```
 
 ## Offline mode
 
-`--offline` replaces the RetiQo host with an in-process simulation (`examples/common/local.py`) that implements the parts of the API the examples use: publish/subscribe, object ownership, attribute updates, interactions and leases. It is a teaching and testing aid. It has no persistence, signing, consensus or network, and its performance figures say nothing about a real host.
+`--offline` replaces the RetiQo host with an in-process simulation (`examples/common/local.py`) that implements the parts of the API the examples use: publish/subscribe, object ownership, attribute updates, interactions, roles and leases. It is a teaching and testing aid. It has no persistence, signing, consensus or network, and its performance figures say nothing about a real host.
 
 ## Links
 

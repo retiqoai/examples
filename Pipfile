@@ -7,7 +7,7 @@ verify_ssl = true
 name = "pypi"
 
 [packages]
-retiqo = {version = ">=0.4.1", extras = ["verify"]}
+retiqo = {version = ">=0.6.0", extras = ["verify"]}
 python-dotenv = ">=1.0"
 
 [dev-packages]

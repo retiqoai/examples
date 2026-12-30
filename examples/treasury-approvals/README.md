@@ -59,18 +59,20 @@ Against a host it takes one to three minutes, and it needs the agents and the co
 
 ## From approval to action
 
-Nothing happens because an agent says that it was approved. For each version of a decision there is a sign-off sheet with one field for each of the three reviewers, and only that reviewer can write to it. The host issues a lease to `settle_invoice` only when all of them have signed: that is the rule at the end of [`schema.scd`](schema.scd). The `bank` agent stands for the system that acts. It checks the lease, the terms and who signed, and then writes the `PaymentRelease` with the `decisionId` and the `leaseId` that authorized it.
+Nothing happens because an agent says that it was approved. For each version of a decision there is a sign-off sheet with one field for each of the three reviewers, and by the contract only that reviewer's role may write it. The host issues a lease to `settle_invoice` only to the role `proposer`, and only when all of them have signed and no agent has signed twice: that is the rule at the end of [`schema.scd`](schema.scd). The `bank` agent stands for the system that acts. It checks the lease, the terms and who signed, and then writes the `PaymentRelease` with the `decisionId` and the `leaseId` that authorized it.
+
+The roles are `proposer`, `controls`, `treasury`, `vendor-compliance`, `executor` and `auditor`. The auditor reads everything and may change nothing.
 
 ## What it checks
 
-At the end the payables agent turns against the others: it tries to act without a lease, with other terms, twice, and with signatures it made itself, and to change and delete a review. Then an agent that was never there joins and has to find the whole record. The run ends with a list and exits with 0 if nothing failed:
+At the end the payables agent turns against the others: it tries to act without a lease, with other terms, twice, and to change and delete a review. It also signs a decision of its own, after joining once more in the role of each reviewer. Then an agent that was never there joins and has to find the whole record. The run ends with a list and exits with 0 if nothing failed:
 
 ```
   PASS  No lease to settle_invoice while a reviewer objects
   PASS  bank does nothing without a real lease
   PASS  Terms changed after the approval are not carried out
   PASS  The proposer cannot turn a reviewer's no into a yes
-  PASS  bank does not act on signatures the proposer made itself
+  PASS  One agent cannot sign for everybody, not even with all their roles
   PASS  A newcomer finds the whole record
   PASS  Every PaymentRelease traces back to an approved decision and a lease that was used
   PASS  The host gives the same decisions and figures as the simulation
@@ -82,6 +84,6 @@ Offline, leases carry no signature, so the check of the signature is reported as
 ## Files
 
 - `main.py`: the cases, the rules, and the replay without memory
-- `schema.scd`: the State Channel Definition (domain classes plus the shared memory classes, the sign-off sheet and the lease rule)
+- `schema.scd`: the State Channel Definition (domain classes plus the shared memory classes, the sign-off sheet, the lease rule, and which role may write what)
 
 Each decision writes a `PaymentRelease` (released or held) carrying the `decisionId` that authorized it. The loop itself lives in [`examples/common/loop.py`](../common/loop.py), and what leads from an approval to an action in [`examples/common/clearing.py`](../common/clearing.py).

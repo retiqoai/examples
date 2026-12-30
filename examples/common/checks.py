@@ -5,7 +5,13 @@ import os
 import traceback
 from typing import Awaitable, List, Optional, Tuple
 
+from retiqo import RTIInternalError
 from retiqo.exceptions import AttributeNotOwned, DeleteRightNotHeld
+
+
+def not_for_this_role(exc: Exception) -> bool:
+    """The host refused something because the contract does not allow it to the agent's role."""
+    return isinstance(exc, RTIInternalError) and "the contract allows" in str(exc)
 
 
 class Checks:
@@ -17,13 +23,14 @@ class Checks:
         self.results.append((what, held, detail))
 
     async def refused(self, what: str, attempt: Awaitable, by: type) -> None:
-        """The host must answer the attempt with this exception."""
+        """The host must answer the attempt with this exception, or say that the contract does not allow it."""
         try:
             await attempt
-        except by as exc:
-            self.check(what, True, f"the host refuses: {exc}" if str(exc) else "the host refuses")
         except Exception as exc:
-            self.check(what, False, f"it failed for another reason: {type(exc).__name__}: {exc}")
+            if not isinstance(exc, by) and not not_for_this_role(exc):
+                self.check(what, False, f"it failed for another reason: {type(exc).__name__}: {exc}")
+                return
+            self.check(what, True, f"the host refuses: {exc}" if str(exc) else "the host refuses")
         else:
             self.check(what, False, "it was allowed")
 
@@ -47,4 +54,4 @@ class Checks:
         return self.ok
 
 
-__all__ = ["Checks", "AttributeNotOwned", "DeleteRightNotHeld"]
+__all__ = ["Checks", "AttributeNotOwned", "DeleteRightNotHeld", "not_for_this_role"]

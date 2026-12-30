@@ -32,6 +32,7 @@ from .ledger import (
     APPROVED, BLOCKED, MEMORY_CLASSES, MEMORY_INTERACTIONS, OPEN, PROPOSED, RESOLVED,
     Decision, DecisionLedger, DecisionPolicy, GateResult, Lesson, Objection, Outcome, Review,
 )
+from .rights import Rights
 
 
 # Every object has this attribute. Whoever owns it may delete the object. It cannot be looked up by name.
@@ -52,11 +53,12 @@ class InstitutionalMemory:
     """Read and write decision records in a RetiQo state channel execution."""
 
     def __init__(self, rti, agent_name: str, ledger: Optional[DecisionLedger] = None,
-                 log: Callable[[str], None] = print) -> None:
+                 log: Callable[[str], None] = print, rights: Optional[Rights] = None) -> None:
         self.rti = rti
         self.agent_name = agent_name
         self.ledger = ledger or DecisionLedger()
         self.log = log
+        self.rights = rights  # what this agent's role may write and send; None for everything
         self.class_handles: Dict[str, int] = {}
         self.attribute_handles: Dict[str, Dict[str, int]] = {}
         self.interaction_handles: Dict[str, int] = {}
@@ -76,7 +78,7 @@ class InstitutionalMemory:
     # ----- setup ------------------------------------------------------------
 
     async def connect(self, request_existing: bool = True) -> None:
-        """Resolve handles, publish and subscribe to every memory class."""
+        """Resolve handles, publish what this agent may write, and subscribe to every memory class."""
         async def declare_class(kind, attributes):
             handle = await self.rti.get_object_class_handle(f"ObjectRoot.{kind}")
             self.class_handles[kind] = handle
@@ -87,15 +89,20 @@ class InstitutionalMemory:
             handle = await self.rti.get_interaction_class_handle(f"InteractionRoot.{name}")
             self.interaction_handles[name] = handle
             self.parameter_handles[name] = await parameter_handles(self.rti, handle, parameters)
-            await self.rti.publish_interaction_class(handle)
-            await self.rti.subscribe_interaction_class(handle)
+            if self.rights is None or self.rights.sends(name):
+                await self.rti.publish_interaction_class(handle)
+            if self.rights is None or self.rights.hears(name):
+                await self.rti.subscribe_interaction_class(handle)
 
         # Each of these is a question to the host. Asked at the same time, they take one round trip.
         await asyncio.gather(*(declare_class(k, a) for k, a in MEMORY_CLASSES.items()),
                              *(declare_interaction(n, p) for n, p in MEMORY_INTERACTIONS.items()))
         async def open_class(kind, handle):
             attributes = AttributeHandleSetFactory.create(list(self.attribute_handles[kind].values()))
-            await self.rti.publish_object_class(handle, attributes)
+            writes = [h for name, h in self.attribute_handles[kind].items()
+                      if self.rights is None or name in self.rights.writes(kind)]
+            if writes:
+                await self.rti.publish_object_class(handle, AttributeHandleSetFactory.create(writes))
             await self.rti.subscribe_object_class_attributes(handle, attributes)
             if not request_existing:
                 return

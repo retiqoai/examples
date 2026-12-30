@@ -5,8 +5,8 @@ An in-process stand-in for a RetiQo instance host, used by `--offline` runs and 
 
 It implements the subset of the RTISurrogate API the examples use: handle lookups,
 publish/subscribe, object registration, attribute updates with ownership checks, taking over
-attributes, interactions, value-update requests, the actor directory, and leases by the rules in
-schema.scd. It is a teaching and testing aid, not a replacement for RetiQo: there is no
+attributes, interactions, value-update requests, the actor directory, the roles in schema.scd, and
+leases by its rules. It is a teaching and testing aid, not a replacement for RetiQo: there is no
 persistence, signing, consensus or network, and its leases carry no token.
 """
 import hashlib
@@ -14,10 +14,12 @@ import json
 import uuid
 from typing import Dict, List, Optional, Set
 
-from retiqo import LeaseDenied
+from retiqo import LeaseDenied, RTIInternalError
 from retiqo.exceptions import AttributeNotOwned, DeleteRightNotHeld, ObjectNotKnown
 from retiqo.rti.reflected_attributes import ReflectedAttributes
 from retiqo.rti.received_interaction import ReceivedInteraction
+
+from .rights import Rights
 
 RIGHT_TO_DELETE = 1
 
@@ -26,6 +28,7 @@ class LocalObject:
     def __init__(self, handle: int, the_class: int, name: str, author: "LocalRTI") -> None:
         self.handle, self.the_class, self.name, self.author = handle, the_class, name, author
         self.values: Dict[int, bytes] = {}
+        self.writers: Dict[int, str] = {}  # which agent wrote the value, by attribute
         self.owners: Dict[int, "LocalRTI"] = {}  # by attribute
         self.heirs: Dict[int, "LocalRTI"] = {}  # who gets an attribute when its owner leaves
 
@@ -42,6 +45,7 @@ class LocalExecution:
         self.interaction_parameters: Dict[int, Dict[str, int]] = {}
         scd = json.loads(scd_text)
         self._load(scd)
+        self.scd_text = scd_text
         self.predicates = {p["name"]: p["definition"] for p in scd.get("predicates", [])}
         self.lease_rules = {r["intent"]: r for r in scd.get("lease_rules", [])}
         self.members: List["LocalRTI"] = []
@@ -80,6 +84,12 @@ class LocalExecution:
             raise ObjectNotKnown(f"object {handle}")
         return self.objects[handle]
 
+    def class_name(self, handle: int) -> str:
+        return next(n for n, h in self.class_handles.items() if h == handle).split(".")[-1]
+
+    def interaction_name(self, handle: int) -> str:
+        return next(n for n, h in self.interaction_handles.items() if h == handle).split(".")[-1]
+
     def holds(self, expression: dict, scope: str) -> bool:
         """Evaluate a predicate of schema.scd for the object that the scope names."""
         if "all" in expression:
@@ -88,12 +98,19 @@ class LocalExecution:
             return any(self.holds(e, scope) for e in expression["any"])
         if "not" in expression:
             return not self.holds(expression["not"], scope)
-        the_class = self.class_handles[f"ObjectRoot.{expression['entity']}"]
-        named = next((o for o in self.objects.values() if o.the_class == the_class and o.name == scope), None)
-        attribute = self.class_attributes[the_class][expression["attribute"]]
-        # Like the host: only what somebody still stands behind counts
-        value = named.values.get(attribute) if named and named.owners.get(attribute) else None
+        if "different_agents" in expression:
+            writers = [self._value(*name.split("."), scope)[1] for name in expression["different_agents"]]
+            return None not in writers and len(set(writers)) == len(writers)
+        value, _ = self._value(expression["entity"], expression["attribute"], scope)
         return value is not None and value.decode() == expression["equals"]
+
+    def _value(self, entity: str, attribute: str, scope: str):
+        """What an attribute of the object says, and which agent wrote that."""
+        the_class = self.class_handles[f"ObjectRoot.{entity}"]
+        named = next((o for o in self.objects.values() if o.the_class == the_class and o.name == scope), None)
+        handle = self.class_attributes[the_class][attribute]
+        # Like the host: only what somebody still stands behind counts
+        return (named.values.get(handle), named.writers.get(handle)) if named and named.owners.get(handle) else (None, None)
 
 
 class LocalFederation:
@@ -104,9 +121,10 @@ class LocalFederation:
         self._connected = 0
         self._lost: List["LocalRTI"] = []
 
-    def connect(self) -> "LocalRTI":
+    def connect(self, device_id: Optional[str] = None) -> "LocalRTI":
+        """device_id: connect an agent once more"""
         self._connected += 1
-        return LocalRTI(self, self._connected)
+        return LocalRTI(self, self._connected, device_id)
 
     def lose(self, rti: "LocalRTI") -> None:
         """A connection broke. A host notices that after a while; here it is dealt with at settle()."""
@@ -122,10 +140,11 @@ class LocalFederation:
 class LocalRTI:
     """Per-agent connection to a LocalFederation. Mirrors RTISurrogate method names."""
 
-    def __init__(self, federation: LocalFederation, number: int) -> None:
+    def __init__(self, federation: LocalFederation, number: int, device_id: Optional[str] = None) -> None:
         self.federation = federation
         self.handle = number
-        self.device_id = f"local-agent-{number}"
+        self.device_id = device_id or f"local-agent-{number}"
+        self.rights: Optional[Rights] = None
         self.execution: Optional[LocalExecution] = None
         self.actor = None
         self.published: Dict[int, Set[int]] = {}
@@ -144,8 +163,9 @@ class LocalRTI:
         self.federation.executions.pop(execution_name, None)
 
     async def join_state_channel_execution(self, actor_type: str, state_channel_execution_name: str,
-                                           public_key: bytes, actor_reference) -> bytes:
+                                           public_key: bytes, actor_reference, role: Optional[str] = None) -> bytes:
         self.execution = self.federation.executions[state_channel_execution_name]
+        self.rights = Rights(self.execution.scd_text, role)
         self.actor = actor_reference
         self.execution.members.append(self)
         return b""
@@ -203,9 +223,23 @@ class LocalRTI:
     async def get_parameter_handle(self, name: str, the_interaction: int) -> int:
         return self.execution.interaction_parameters[the_interaction][name]
 
+    # ----- what the contract allows the agent's role --------------------------
+
+    def _require(self, allowed: bool, what: str) -> None:
+        if not allowed:
+            raise RTIInternalError(f"the role {self.rights.role} may not {what}: the contract allows others")
+
+    def _require_write(self, the_class: int, attributes) -> None:
+        name = self.execution.class_name(the_class)
+        names = {h: n for n, h in self.execution.class_attributes[the_class].items()}
+        for handle in attributes:
+            if handle != RIGHT_TO_DELETE:
+                self._require(names[handle] in self.rights.writes(name), f"write {name}.{names[handle]}")
+
     # ----- declarations ------------------------------------------------------
 
     async def publish_object_class(self, the_class: int, attribute_list) -> None:
+        self._require_write(the_class, attribute_list)
         self.published[the_class] = set(attribute_list)
 
     async def subscribe_object_class_attributes(self, the_class: int, attribute_list) -> None:
@@ -215,9 +249,13 @@ class LocalRTI:
                 await self.actor.discover_object_instance(obj.handle, the_class, obj.name)
 
     async def publish_interaction_class(self, the_interaction: int) -> None:
+        name = self.execution.interaction_name(the_interaction)
+        self._require(self.rights.sends(name), f"send {name}")
         self.published_interactions.add(the_interaction)
 
     async def subscribe_interaction_class(self, the_class: int) -> None:
+        name = self.execution.interaction_name(the_class)
+        self._require(self.rights.hears(name), f"receive {name}")
         self.subscribed_interactions.add(the_class)
 
     # ----- objects and interactions -----------------------------------------
@@ -226,6 +264,8 @@ class LocalRTI:
         if the_class not in self.published:
             raise RuntimeError("ObjectClassNotPublished")
         execution = self.execution
+        name = execution.class_name(the_class)
+        self._require(self.rights.creates(name), f"create {name}")
         if any(o.name == the_object_name for o in execution.objects.values()):
             raise RuntimeError(f"ObjectAlreadyRegistered: {the_object_name}")
         obj = LocalObject(execution._handle(), the_class, the_object_name, self)
@@ -238,10 +278,11 @@ class LocalRTI:
 
     async def update_attribute_values(self, the_object: int, the_attributes, user_supplied_tag: bytes) -> None:
         obj = self.execution.find(the_object)
+        self._require_write(obj.the_class, [handle for handle, _ in the_attributes])
         if any(obj.owners.get(handle) is not self for handle, _ in the_attributes):
             raise AttributeNotOwned(obj.name)
         for handle, value in the_attributes:
-            obj.values[handle] = value
+            obj.values[handle], obj.writers[handle] = value, self.device_id
         for member in list(self.execution.members):
             if member is self or obj.the_class not in member.subscribed:
                 continue
@@ -278,6 +319,7 @@ class LocalRTI:
 
     async def attribute_ownership_acquisition_if_available(self, the_object: int, desired_attributes) -> None:
         obj = self.execution.find(the_object)
+        self._require_write(obj.the_class, desired_attributes)
         free = [a for a in desired_attributes if a not in obj.owners]
         taken = [a for a in desired_attributes if a in obj.owners]
         obj.owners.update({a: self for a in free})
@@ -303,6 +345,8 @@ class LocalRTI:
     async def request_lease(self, intent: str, consensus_id: str = "", requested_scope: str = "") -> str:
         execution = self.execution
         rule = execution.lease_rules.get(intent)
+        if rule is not None and self.rights.role not in rule.get("roles", [self.rights.role]):
+            raise LeaseDenied(f"the role {self.rights.role} may not get a lease to {intent}: the contract allows {', '.join(rule['roles'])}")
         if rule is None or not execution.holds(execution.predicates[rule["predicate"]], requested_scope):
             raise LeaseDenied(f"Predicate evaluation failed for: {rule['predicate'] if rule else intent}. Lease issuance denied.")
         scope_hash = hashlib.sha256(f"{intent}|{execution.name}|{requested_scope}".encode()).hexdigest()

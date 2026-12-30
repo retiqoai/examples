@@ -33,4 +33,4 @@ Against a host it needs 5 agents and the contract described in the [top-level RE
 ## Files
 
 - `main.py`: the benchmark
-- `schema.scd`: the shared memory classes only
+- `schema.scd`: the shared memory classes only. The role `writer` may write them, the role `reader` may only read

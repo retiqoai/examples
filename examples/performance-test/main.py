@@ -75,8 +75,8 @@ async def run(offline: bool, records: int = RECORDS, concurrency: int = CONCURRE
     checks = Checks()
     try:
         banner(f"{records} records, {concurrency} at a time, {READERS} readers")
-        writer = await session.join("writer-agent", "WriterAgent")
-        readers = [await session.join(f"reader-{i}", f"Reader{i}") for i in range(1, READERS + 1)]
+        writer = await session.join("writer-agent", "WriterAgent", "writer")
+        readers = [await session.join(f"reader-{i}", f"Reader{i}", "reader") for i in range(1, READERS + 1)]
         for agent in session.agents:
             agent.memory.log = lambda message: None  # keep the output readable
         if not offline:
@@ -137,7 +137,7 @@ async def run(offline: bool, records: int = RECORDS, concurrency: int = CONCURRE
 
         # 3. A newcomer has none of it
         start = time.perf_counter()
-        newcomer = await session.join("newcomer", "Newcomer")
+        newcomer = await session.join("newcomer", "Newcomer", "reader")
         caught_up = await arrived([newcomer])
         catch_up_seconds = time.perf_counter() - start
         checks.check("A newcomer catches up with everything", caught_up,

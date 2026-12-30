@@ -7,15 +7,16 @@ An approval that only the agents know about stops nobody. Here the host enforces
 
 1. For each version of a decision, the proposer lays out a sign-off sheet (SignOff), with one
    field for each reviewer. The name of the sheet contains a hash of the exact terms.
-2. Each reviewer that approves takes its own field and signs. The host gives a field to one agent,
-   and nobody else can write to it.
+2. Each reviewer that approves takes its own field and signs. By the contract only its role may
+   write it, and the host gives a field to one agent, so nobody else can change it.
 3. The proposer asks for a lease for that sheet. The rule in schema.scd lets the host issue one
-   only if every reviewer has signed and it has not been carried out yet.
+   only if every reviewer has signed, all of them and the proposer are different agents, and it has
+   not been carried out yet.
 4. The proposer sends the order with the lease to the executor: a bank, an ERP system, a broker.
    The executor moves only after its own checks, see Executor.objection.
 
-A lease rule sees what a field says, not who wrote it. An agent could lay out a sheet and sign every
-field itself. That is why the executor also asks the host who owns the signatures.
+So the host makes sure that somebody with each role has signed. Which agents those are supposed to be
+is for the executor to know, so it also asks the host who owns the signatures.
 """
 import asyncio
 import functools
@@ -84,7 +85,7 @@ class Desk:
         for name, handle in self.interactions.items():
             if name == hears:
                 await self.rti.subscribe_interaction_class(handle)
-            else:
+            elif self.agent.rights.sends(name):
                 await self.rti.publish_interaction_class(handle)
         return self
 

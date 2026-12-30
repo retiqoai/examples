@@ -19,24 +19,25 @@ import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 EXAMPLE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(EXAMPLE_DIR.parent))
 
 from retiqo import LeaseDenied  # noqa: E402
-from retiqo.rti.attribute_handle_set import AttributeHandleSetFactory  # noqa: E402
-from retiqo.rti.supplied_attributes import SuppliedAttributesFactory  # noqa: E402
 
-from common.actor import MinimalActor  # noqa: E402
-from common.runtime import Agent, ExecutionSession, close_online, issuer_of, resign  # noqa: E402
+from common.runtime import ExecutionSession, close_online, issuer_of, resign  # noqa: E402
+from main import INTENT, Controller, Intake, Matcher, Treasury, VendorDesk  # noqa: E402
 
-NAME = "Lease demo"
-INTENT = "pay_invoice"
 INVOICE = "INV-DEMO"
-VALUES = {
-    "invoiceNumber": "V-01/00001", "vendorId": "V-01", "poNumber": "PO-0001", "amount": "1200", "currency": "EUR",
-    "match": "matched", "bankCheck": "confirmed", "approval": "approved", "payment": "claimed",
-}
+# Who writes what. The contract gives each of these to another role, and the lease rule wants five different agents.
+STEPS = [
+    (Intake, {"invoiceNumber": "V-01/00001", "vendorId": "V-01", "poNumber": "PO-0001", "amount": "1200", "currency": "EUR"}),
+    (Matcher, {"match": "matched"}),
+    (VendorDesk, {"bankCheck": "confirmed"}),
+    (Controller, {"approval": "approved"}),
+    (Treasury, {"payment": "claimed"}),
+]
 
 
 def copy(text: str) -> bool:
@@ -46,15 +47,23 @@ def copy(text: str) -> bool:
     return subprocess.run(["pbcopy"], input=text.encode()).returncode == 0
 
 
-async def register_payable_invoice(rti) -> None:
-    invoice_class = await rti.get_object_class_handle("ObjectRoot.Invoice")
-    handles = {name: await rti.get_attribute_handle(name, invoice_class) for name in VALUES}
-    await rti.publish_object_class(invoice_class, AttributeHandleSetFactory.create(list(handles.values())))
-    invoice = await rti.register_object_instance(invoice_class, INVOICE)
-    supplied = SuppliedAttributesFactory.create()
-    for name, value in VALUES.items():
-        supplied.add(handles[name], value.encode())
-    await rti.update_attribute_values(invoice, supplied, b"")
+async def payable_invoice(session: ExecutionSession, team: list):
+    """Five agents bring an invoice to where it may be paid. Returns the one that may have the lease."""
+    run = SimpleNamespace(sent={}, latencies=[], writes=0, messages=0, dead_name="",
+                          broke=lambda who, exc: print(f"{who}: {exc}"))
+    for role, values in STEPS:
+        agent = role(run, f"Lease demo {role.role}")
+        await agent.join(session, create=not team)
+        team.append(agent)
+        if len(team) == 1:
+            await agent.register("Invoice", INVOICE, values)
+            continue
+        while INVOICE not in agent.handles:
+            await asyncio.sleep(0.05)
+        if not await agent.claim("Invoice", INVOICE, list(values)):
+            raise RuntimeError(f"{agent.name} did not get {', '.join(values)}")
+        await agent.write("Invoice", INVOICE, values)
+    return team[-1].rti
 
 
 async def new_lease(rti) -> dict:
@@ -70,11 +79,9 @@ async def new_lease(rti) -> dict:
 
 async def main() -> None:
     session = ExecutionSession(EXAMPLE_DIR, "lease-demo", offline=False)
-    rti, transport, public_key = await session.connect(NAME)
+    team: list = []
     try:
-        await rti.create_state_channel_execution(session.execution_name, session.settings.contract_id(session.example))
-        await rti.join_state_channel_execution(NAME, session.execution_name, public_key, MinimalActor(NAME))
-        await register_payable_invoice(rti)
+        rti = await payable_invoice(session, team)
 
         print("\nFor the \"Verify a lease\" page:")
         print(f"  Issuer  {os.getenv('RETIQO_ISSUER') or issuer_of(session.settings.host_url)}")
@@ -101,13 +108,16 @@ async def main() -> None:
     except EOFError:
         pass
     finally:
-        agent = Agent(NAME, None, rti, None, transport)
-        await resign(agent)
-        try:
-            await rti.destroy_state_channel_execution(session.execution_name)
-        except Exception:
-            pass  # it was never created
-        await close_online(agent)
+        for agent in team:
+            agent.stop()
+            await resign(agent)
+        if team:
+            try:
+                await team[0].rti.destroy_state_channel_execution(session.execution_name)
+            except Exception as exc:
+                print(f"could not remove {session.execution_name}: {exc}")
+        for agent in team:
+            await close_online(agent)
 
 
 if __name__ == "__main__":

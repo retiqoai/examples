@@ -1,7 +1,7 @@
 {
     "_meta": {
         "hash": {
-            "sha256": "b91bfbafc03aee8356cbb3a50e56705fd8fd75741153a46aede52fbfc6a8a6e8"
+            "sha256": "b7b0c904d240b59b29ef1a78f358b606834f03dfc1a107e3121bb1c451a7331d"
         },
         "pipfile-spec": 6,
         "requires": {},
@@ -1295,13 +1295,15 @@
             "version": "==1.2.5"
         },
         "retiqo": {
-            "hashes": [
-                "sha256:10b4a8a7a4b96967d51061c7cd6fb0156f17d19eeaac8af594bea615374956c6",
-                "sha256:723b254335b620ad2c0e6f2da30ddeac2d82ae93b0e016c1146a61fa52c7b0ef"
+            "extras": [
+                "verify"
             ],
-            "index": "pypi",
+            "hashes": [
+                "sha256:1adfb139c8940dffef2b381c1a2beda23ce822fd95c27a38f9a6625786977be2",
+                "sha256:fa27ecc3c6d742b361f9f8986f72ef2b2725df9e625ea599d3e01540b935ffb3"
+            ],
             "markers": "python_version >= '3.8'",
-            "version": "==0.4.1"
+            "version": "==0.6.0"
         },
         "toolz": {
             "hashes": [

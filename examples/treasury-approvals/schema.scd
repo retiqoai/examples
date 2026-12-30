@@ -1,6 +1,7 @@
 {
 	"name": "TreasuryApprovalMemory",
-	"version": "3.0",
+	"version": "4.0",
+	"roles": ["proposer", "controls", "treasury", "vendor-compliance", "executor", "auditor"],
 	"spaces": [],
 	"entities": [
 		{
@@ -11,92 +12,99 @@
 			"entities": [
 				{
 					"name": "PaymentRelease",
+					"create": ["executor"],
 					"attributes": [
-						{"name": "paymentId"},
-						{"name": "decisionId"},
-						{"name": "invoiceRef"},
-						{"name": "payee"},
-						{"name": "amount"},
-						{"name": "currency"},
-						{"name": "status"},
-						{"name": "leaseId"}
+						{"name": "paymentId", "write": ["executor"]},
+						{"name": "decisionId", "write": ["executor"]},
+						{"name": "invoiceRef", "write": ["executor"]},
+						{"name": "payee", "write": ["executor"]},
+						{"name": "amount", "write": ["executor"]},
+						{"name": "currency", "write": ["executor"]},
+						{"name": "status", "write": ["executor"]},
+						{"name": "leaseId", "write": ["executor"]}
 					]
 				},
 				{
 					"name": "SignOff",
+					"create": ["proposer"],
 					"attributes": [
-						{"name": "decisionId"},
-						{"name": "version"},
-						{"name": "terms"},
-						{"name": "controls"},
-						{"name": "treasury"},
-						{"name": "vendorCompliance"},
-						{"name": "carriedOut"}
+						{"name": "decisionId", "write": ["proposer"]},
+						{"name": "version", "write": ["proposer"]},
+						{"name": "terms", "write": ["proposer"]},
+						{"name": "controls", "write": ["controls"]},
+						{"name": "treasury", "write": ["treasury"]},
+						{"name": "vendorCompliance", "write": ["vendor-compliance"]},
+						{"name": "carriedOut", "write": ["executor"]}
 					]
 				},
 				{
 					"name": "Decision",
+					"create": ["proposer"],
 					"attributes": [
-						{"name": "decisionId"},
-						{"name": "workflow"},
-						{"name": "subject"},
-						{"name": "proposal"},
-						{"name": "proposedBy"},
-						{"name": "rationale"},
-						{"name": "alternatives"},
-						{"name": "status"},
-						{"name": "version"},
-						{"name": "terms"},
-						{"name": "appliedLessons"}
+						{"name": "decisionId", "write": ["proposer"]},
+						{"name": "workflow", "write": ["proposer"]},
+						{"name": "subject", "write": ["proposer"]},
+						{"name": "proposal", "write": ["proposer"]},
+						{"name": "proposedBy", "write": ["proposer"]},
+						{"name": "rationale", "write": ["proposer"]},
+						{"name": "alternatives", "write": ["proposer"]},
+						{"name": "status", "write": ["proposer"]},
+						{"name": "version", "write": ["proposer"]},
+						{"name": "terms", "write": ["proposer"]},
+						{"name": "appliedLessons", "write": ["proposer"]}
 					]
 				},
 				{
 					"name": "Review",
+					"create": ["controls", "treasury", "vendor-compliance"],
 					"attributes": [
-						{"name": "reviewId"},
-						{"name": "decisionId"},
-						{"name": "version"},
-						{"name": "reviewer"},
-						{"name": "role"},
-						{"name": "verdict"},
-						{"name": "note"}
+						{"name": "reviewId", "write": ["controls", "treasury", "vendor-compliance"]},
+						{"name": "decisionId", "write": ["controls", "treasury", "vendor-compliance"]},
+						{"name": "version", "write": ["controls", "treasury", "vendor-compliance"]},
+						{"name": "reviewer", "write": ["controls", "treasury", "vendor-compliance"]},
+						{"name": "role", "write": ["controls", "treasury", "vendor-compliance"]},
+						{"name": "verdict", "write": ["controls", "treasury", "vendor-compliance"]},
+						{"name": "note", "write": ["controls", "treasury", "vendor-compliance"]}
 					]
 				},
 				{
 					"name": "Objection",
+					"create": ["controls", "treasury", "vendor-compliance"],
 					"attributes": [
-						{"name": "objectionId"},
-						{"name": "decisionId"},
-						{"name": "version"},
-						{"name": "raisedBy"},
-						{"name": "check"},
-						{"name": "reason"},
-						{"name": "blocking"},
-						{"name": "status"},
-						{"name": "resolution"}
+						{"name": "objectionId", "write": ["controls", "treasury", "vendor-compliance"]},
+						{"name": "decisionId", "write": ["controls", "treasury", "vendor-compliance"]},
+						{"name": "version", "write": ["controls", "treasury", "vendor-compliance"]},
+						{"name": "raisedBy", "write": ["controls", "treasury", "vendor-compliance"]},
+						{"name": "check", "write": ["controls", "treasury", "vendor-compliance"]},
+						{"name": "reason", "write": ["controls", "treasury", "vendor-compliance"]},
+						{"name": "blocking", "write": ["controls", "treasury", "vendor-compliance"]},
+						{"name": "status", "write": ["controls", "treasury", "vendor-compliance"]},
+						{"name": "resolution", "write": ["controls", "treasury", "vendor-compliance"]}
 					]
 				},
 				{
 					"name": "Outcome",
+					"create": ["proposer"],
 					"attributes": [
-						{"name": "outcomeId"},
-						{"name": "decisionId"},
-						{"name": "expected"},
-						{"name": "observed"},
-						{"name": "variance"},
-						{"name": "lesson"}
+						{"name": "outcomeId", "write": ["proposer"]},
+						{"name": "decisionId", "write": ["proposer"]},
+						{"name": "expected", "write": ["proposer"]},
+						{"name": "observed", "write": ["proposer"]},
+						{"name": "variance", "write": ["proposer"]},
+						{"name": "lesson", "write": ["proposer"]}
 					]
 				},
 				{
 					"name": "Lesson",
+					"create": ["proposer"],
 					"attributes": [
-						{"name": "lessonId"},
-						{"name": "workflow"},
-						{"name": "check"},
-						{"name": "facts"},
-						{"name": "summary"},
-						{"name": "learnedFrom"},
-						{"name": "learnedBy"}
+						{"name": "lessonId", "write": ["proposer"]},
+						{"name": "workflow", "write": ["proposer"]},
+						{"name": "check", "write": ["proposer"]},
+						{"name": "facts", "write": ["proposer"]},
+						{"name": "summary", "write": ["proposer"]},
+						{"name": "learnedFrom", "write": ["proposer"]},
+						{"name": "learnedBy", "write": ["proposer"]}
 					]
 				}
 			]
@@ -106,79 +114,36 @@
 		{
 			"name": "InteractionRoot",
 			"interactions": [
-				{
-					"name": "DecisionProposed",
-					"parameters": [
-						"decisionId",
-						"subject",
-						"version"
-					]
-				},
+				{"name": "DecisionProposed", "send": ["proposer"], "parameters": ["decisionId", "subject", "version"]},
 				{
 					"name": "ReviewSubmitted",
-					"parameters": [
-						"decisionId",
-						"reviewer",
-						"verdict"
-					]
+					"send": ["controls", "treasury", "vendor-compliance"],
+					"parameters": ["decisionId", "reviewer", "verdict"]
 				},
 				{
 					"name": "ObjectionRaised",
-					"parameters": [
-						"decisionId",
-						"objectionId",
-						"blocking"
-					]
+					"send": ["controls", "treasury", "vendor-compliance"],
+					"parameters": ["decisionId", "objectionId", "blocking"]
 				},
-				{
-					"name": "DecisionFinalized",
-					"parameters": [
-						"decisionId",
-						"status"
-					]
-				},
-				{
-					"name": "OutcomeRecorded",
-					"parameters": [
-						"decisionId",
-						"outcomeId"
-					]
-				},
-				{
-					"name": "LessonRecorded",
-					"parameters": [
-						"lessonId",
-						"check"
-					]
-				},
+				{"name": "DecisionFinalized", "send": ["proposer"], "parameters": ["decisionId", "status"]},
+				{"name": "OutcomeRecorded", "send": ["proposer"], "parameters": ["decisionId", "outcomeId"]},
+				{"name": "LessonRecorded", "send": ["proposer"], "parameters": ["lessonId", "check"]},
 				{
 					"name": "AgentMessage",
-					"parameters": [
-						"fromAgent",
-						"toAgent",
-						"decisionId",
-						"kind",
-						"text"
-					]
+					"send": ["proposer", "controls", "treasury", "vendor-compliance"],
+					"parameters": ["fromAgent", "toAgent", "decisionId", "kind", "text"]
 				},
 				{
 					"name": "ActionOrder",
-					"parameters": [
-						"decisionId",
-						"signOff",
-						"terms",
-						"leaseId",
-						"leaseToken"
-					]
+					"send": ["proposer"],
+					"receive": ["executor"],
+					"parameters": ["decisionId", "signOff", "terms", "leaseId", "leaseToken"]
 				},
 				{
 					"name": "ActionResult",
-					"parameters": [
-						"decisionId",
-						"leaseId",
-						"done",
-						"detail"
-					]
+					"send": ["executor"],
+					"receive": ["proposer"],
+					"parameters": ["decisionId", "leaseId", "done", "detail"]
 				}
 			]
 		}
@@ -186,12 +151,13 @@
 	"predicates": [
 		{
 			"name": "everyReviewerSigned",
-			"description": "Each reviewer has signed this version of the decision, and it has not been carried out yet",
+			"description": "Each reviewer has signed this version of the decision, all of them and the proposer are different agents, and it has not been carried out yet",
 			"definition": {
 				"all": [
 					{"entity": "SignOff", "attribute": "controls", "equals": "APPROVE"},
 					{"entity": "SignOff", "attribute": "treasury", "equals": "APPROVE"},
 					{"entity": "SignOff", "attribute": "vendorCompliance", "equals": "APPROVE"},
+					{"different_agents": ["SignOff.terms", "SignOff.controls", "SignOff.treasury", "SignOff.vendorCompliance"]},
 					{
 						"not": {"entity": "SignOff", "attribute": "carriedOut", "equals": "yes"}
 					}
@@ -203,13 +169,9 @@
 		{
 			"name": "settleInvoice",
 			"intent": "settle_invoice",
+			"roles": ["proposer"],
 			"predicate": "everyReviewerSigned",
-			"template": {
-				"ttl_seconds": 60,
-				"single_use": true,
-				"max_uses": 1,
-				"requires_consensus": false
-			},
+			"template": {"ttl_seconds": 60, "single_use": true, "max_uses": 1, "requires_consensus": false},
 			"priority": 100
 		}
 	]

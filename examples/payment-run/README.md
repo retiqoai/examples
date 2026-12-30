@@ -4,17 +4,17 @@
 
 A finance department pays its suppliers, with everything that goes wrong in one month. Eight agents share one execution, and the script checks at the end whether the money went where it should.
 
-| Agent | Writes | Does |
-|---|---|---|
-| Invoice intake | what the vendor sent | registers each invoice |
-| Matcher | `match` | compares it with the purchase order, the goods received and earlier invoices |
-| Vendor desk | `bankCheck`, the vendors | compares the bank account with the one on file, and calls back when it changed |
-| Controller | `approval` | approves what both found in order |
-| CFO | `secondApproval` | signs above 50,000 EUR. Joins halfway and catches up from the shared state |
-| Treasury A, Treasury B | `payment` | compete for the invoices that are ready, get a lease for each and tell the bank |
-| Bank | the payments | pays only against a lease, which it checks with the host's public keys |
+| Agent | Role | Writes | Does |
+|---|---|---|---|
+| Invoice intake | `intake` | what the vendor sent | registers each invoice |
+| Matcher | `matcher` | `match` | compares it with the purchase order, the goods received and earlier invoices |
+| Vendor desk | `vendor-desk` | `bankCheck`, the vendors | compares the bank account with the one on file, and calls back when it changed |
+| Controller | `controller` | `approval` | approves what both found in order |
+| CFO | `cfo` | `secondApproval` | signs above 50,000 EUR. Joins halfway and catches up from the shared state |
+| Treasury A, Treasury B | `treasury` | `payment` | compete for the invoices that are ready, get a lease for each and tell the bank |
+| Bank | `bank` | the payments | pays only against a lease, which it checks with the host's public keys |
 
-All of them work on the same `Invoice` objects, but each owns only its own fields. The host issues a lease for `pay_invoice` only while the rule in [`schema.scd`](schema.scd) holds: matched, account confirmed, approved (twice above 50,000 EUR), claimed and not paid.
+All of them work on the same `Invoice` objects, but the contract lets each role write only its own fields. The host issues a lease for `pay_invoice` only to the role `treasury`, and only while the rule in [`schema.scd`](schema.scd) holds: matched, account confirmed, approved (twice above 50,000 EUR), claimed and not paid, and each of these steps by another agent.
 
 ## What happens
 
@@ -22,7 +22,7 @@ All of them work on the same `Invoice` objects, but each owns only its own field
 - A fraudster writes "our bank account has changed". So does a vendor whose account really changed.
 - Treasury A dies right after the bank paid, before it wrote that down, with two more invoices in its hands. When the host gives up on its connection, after about two minutes, Treasury B finishes the work and pays nothing twice.
 - A vendor reports a break-in after the lease for its invoice was issued.
-- At the end Treasury B acts as if an attacker had taken it over. It tries to approve an invoice, delete a record, get leases for bad invoices, reuse leases, divert a payment and pay an invoice it made up.
+- At the end Treasury B acts as if an attacker had taken it over. It tries to approve an invoice, delete a record, get leases for bad invoices, reuse leases, divert a payment and register an invoice. Then it joins once more in the roles of its colleagues, makes up an invoice and ticks every box.
 
 The agents follow fixed rules instead of asking a model. So the right result is known, and a failed check means that something is wrong with the host, the SDK or the example.
 
@@ -59,11 +59,12 @@ All agents run in one Python process, so with several runs or many invoices the 
 python examples/payment-run/get_lease.py
 ```
 
-One agent asks the host for a real lease and prints its token, with the issuer, intent and scope to check it against. Paste them into the portal's *Verify a lease* page, or use `python -m retiqo.verify`. A lease is good for one minute; the script gets you a new one, uses it up or revokes it, so you can see it accepted and refused.
+Five agents take an invoice through its steps. The last one asks the host for a real lease, and the script prints its token, with the issuer, intent and scope to check it against. Paste them into the portal's *Verify a lease* page, or use `python -m retiqo.verify`. A lease is good for one minute; the script gets you a new one, uses it up or revokes it, so you can see it accepted and refused.
 
 ## Worth copying
 
 - **Claim before you act.** Two agents that want the same invoice ask the host for the `payment` field. It gives it to one of them. Ask for one deciding field first: when two agents ask for several fields at once, each can get some.
 - **Look for the result before repeating an action.** The agent that takes over first looks for a payment, because its colleague may have died after paying.
-- **Check who wrote it.** A lease rule looks at what an object says, not at who registered it. An agent could register an invoice of its own with every field filled in, and get a lease for it. That is why the bank also asks the host who registered the invoice.
+- **Let the contract say who does what.** Roles say who may write a field. But an agent can have several roles, and take another one each time it joins. Where a second pair of eyes is needed, `different_agents` in the lease rule asks for different agents, whatever their roles.
+- **Check who wrote it.** The contract knows roles, not which agent is the real invoice intake. The bank does, so it also asks the host who registered the invoice.
 - **Ask late, and give a lease back when something changes.** A lease that was issued stays valid until it is used, revoked or a minute old, even if the invoice is put on hold meanwhile.

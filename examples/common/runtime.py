@@ -21,6 +21,7 @@ several run at once: an agent can take part in several executions at the same ti
 import argparse
 import asyncio
 import contextlib
+import inspect
 import json
 import os
 import re
@@ -37,12 +38,17 @@ try:
 except ImportError:  # python-dotenv is optional
     pass
 
+from retiqo import RTIInternalError, RTISurrogate
 from retiqo.exceptions import ActorsCurrentlyJoined, StateChannelExecutionDoesNotExist
 
 from .actor import MemoryActor
 from .local import LocalFederation
 from .memory import InstitutionalMemory
+from .rights import Rights
 
+
+if "role" not in inspect.signature(RTISurrogate.join_state_channel_execution).parameters:
+    raise SystemExit("The examples need version 0.6.0 or later of the RetiQo SDK. Run: pipenv install")
 
 _UUID = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -86,6 +92,11 @@ class Agent:
     memory: InstitutionalMemory
     transport: Optional[object] = None
     device_id: str = ""  # who this is, as the host knows it
+    rights: Optional[Rights] = None  # what its role may do by the contract
+
+
+class NotSetUp(Exception):
+    """The portal has to be changed first. The text says how."""
 
 
 class ExecutionSession:
@@ -102,33 +113,65 @@ class ExecutionSession:
         self.agents: List[Agent] = []
         self._federation = LocalFederation() if offline else None
         self._created = False
+        self._checked = False  # that the portal has the same contract as schema.scd
         self._next_slot = first_slot
         # Agents of the pool that are free again, because whoever used them has left
         self._free_slots: List[int] = []
         self._slot_of: Dict[str, int] = {}
 
-    async def join(self, name: str, actor_type: str) -> Agent:
-        """Connect a new agent, joining (and on first use creating) the execution."""
+    async def join(self, name: str, actor_type: str, role: str, twin_of: Optional[Agent] = None) -> Agent:
+        """Connect a new agent, joining (and on first use creating) the execution in this role of the contract.
+
+        twin_of: use the same agent of the pool a second time, in another role. It is not one of the session's agents."""
         actor = MemoryActor(name)
         transport = None
         if self.offline:
-            rti = self._federation.connect()
+            rti = self._federation.connect(twin_of.device_id if twin_of else None)
             public_key = b""
         else:
-            rti, transport, public_key = await self.connect(name)
+            rti, transport, public_key = await self.connect(name, self.slot_of(twin_of.name) if twin_of else None)
 
         if not self._created:
             await rti.create_state_channel_execution(
                 self.execution_name, self.schema_text if self.offline else self.settings.contract_id(self.example))
             self._created = True
 
-        await rti.join_state_channel_execution(actor_type, self.execution_name, public_key, actor)
-        memory = InstitutionalMemory(rti, name)
+        try:
+            await self.join_as(rti, role, actor_type, public_key, actor)
+        except BaseException:
+            if transport is not None:
+                await close_online(Agent(name, actor, rti, None, transport))
+            raise
+        rights = Rights(self.schema_text, role)
+        memory = InstitutionalMemory(rti, name, rights=rights)
         actor.attach(memory)
         await memory.connect()
-        agent = Agent(name, actor, rti, memory, transport, json.loads(await rti.get_self())["device_id"])
-        self.agents.append(agent)
+        agent = Agent(name, actor, rti, memory, transport, json.loads(await rti.get_self())["device_id"], rights)
+        if twin_of is None:
+            self.agents.append(agent)
         return agent
+
+    def slot_of(self, name: str) -> int:
+        """Which agent of the pool this one is."""
+        return self._slot_of[name]
+
+    async def join_as(self, rti, role: str, actor_type: str, public_key: bytes, actor) -> None:
+        """Join the execution in one of the agent's roles. Says what to do if the portal is not set up for that."""
+        try:
+            await rti.join_state_channel_execution(actor_type, self.execution_name, public_key, actor, role=role)
+        except RTIInternalError as exc:
+            if "does not have the role" in str(exc) or "needs an update" in str(exc):
+                raise NotSetUp(
+                    f"{exc}\nIn the portal, open the contract of {self.example}, choose \"Give roles to agents\", then all "
+                    "roles and all agents. Roles count from the next time an agent joins.") from None
+            raise
+        if not self.offline and not self._checked:
+            running = json.loads(await rti.get_contract())
+            if json.loads(running["scd"]) != json.loads(self.schema_text):
+                raise NotSetUp(
+                    f"The contract {running['name']} {running['version']} in the portal is not examples/{self.example}/schema.scd. "
+                    "Open it in the portal, choose Edit and Raw JSON, and paste the file again.")
+            self._checked = True
 
     async def leave(self, agent: Agent) -> None:
         """Resign one agent. Records other agents already hold stay in their ledgers."""
@@ -137,6 +180,12 @@ class ExecutionSession:
             await close_online(agent)
             self._free_slots.append(self._slot_of.pop(agent.name))
         self.agents.remove(agent)
+
+    async def dismiss(self, twin: Agent) -> None:
+        """Resign an agent that joined as somebody's twin."""
+        await resign(twin)
+        if twin.transport is not None:
+            await close_online(twin)
 
     def crash(self, agent: Agent) -> None:
         """Cut an agent off without a goodbye, as when its process is killed. The host gives up on
@@ -204,8 +253,9 @@ class ExecutionSession:
                 print(f"destroy failed: {exc}")
                 return False
 
-    async def connect(self, name: str):
-        """Connect the next agent of the pool to the host. Returns its RTI, its transport and its public key."""
+    async def connect(self, name: str, slot: Optional[int] = None):
+        """Connect the next agent of the pool to the host, or the one in this slot. Returns its RTI, its transport and its
+        public key."""
         from retiqo import RTI
         from retiqo.crypto.ec_key import ECKey
         from retiqo.transport import WebSocketTransportProvider
@@ -215,7 +265,7 @@ class ExecutionSession:
                 "RETIQO_APP_ID is not set. Create an application in the RetiQo portal, put its ID "
                 "in .env (see .env.example and the README), or run with --offline."
             )
-        device_id = self._device_for_next_slot(name)
+        device_id = self._device_for_next_slot(name, slot)
         agent_id = device_id.split(".")[0]  # an enrollment token is <agent id>.<secret>: never print it whole
         saved = _load_json(self.settings.credentials_file).get(device_id)
         if saved is None:
@@ -257,12 +307,14 @@ class ExecutionSession:
         _save_json(self.settings.credentials_file, credentials)
         return credentials[device_id]
 
-    def _device_for_next_slot(self, name: str) -> str:
+    def _device_for_next_slot(self, name: str, again: Optional[int] = None) -> str:
         path = self.settings.devices_file
         pool = []
         if path.exists():
             pool = [line.strip() for line in path.read_text().splitlines()
                     if line.strip() and not line.strip().startswith("#")]
+        if again is not None:
+            return pool[again]
         slot = self._free_slots.pop() if self._free_slots else self._next_slot
         if slot >= len(pool):
             raise SystemExit(

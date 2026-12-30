@@ -42,7 +42,7 @@ from common import ExecutionSession  # noqa: E402  (also loads .env)
 ALL = ["payment-run", "treasury-approvals", "options-hedging", "enterprise-multi-agent",
        "supply-chain-coordination", "ai-agent-marketplace", "federated-learning", "performance-test"]
 NO_OFFLINE_MODE = {"payment-run"}
-NEEDS_SDK = (0, 4, 1)
+NEEDS_SDK = (0, 6, 0)
 RUN_TIMEOUT = 15 * 60       # an example that takes longer hangs
 FAILURES_IN_A_ROW = 5       # then something is wrong for good, and going on would only repeat it
 PAUSE_AFTER_FAILURE = 10
@@ -208,8 +208,8 @@ class Soak:
                 ingest(kind, values)
             reader.memory.ledger.ingest = timed
 
-        async def join(name, actor_type):
-            agent = await session.join(name, actor_type)
+        async def join(name, actor_type, role="reader"):
+            agent = await session.join(name, actor_type, role)
             agent.memory.log = lambda *_: None
             return agent
 
@@ -221,7 +221,7 @@ class Soak:
                 await asyncio.sleep(0.05)
 
         try:
-            writer = await join("soak-writer", "SoakWriter")
+            writer = await join("soak-writer", "SoakWriter", "writer")
             readers = [await join(f"soak-reader-{i}", f"SoakReader{i}") for i in range(1, READERS + 1)]
             for reader in readers:
                 watch(reader)

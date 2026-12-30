@@ -50,6 +50,23 @@ ACTION_INTERACTIONS: Dict[str, List[str]] = {
     "ActionResult": ["decisionId", "leaseId", "done", "detail"],
 }
 
+# The roles of a decision example besides its reviewers. Each reviewer has the role it signs for, such as finance.
+PROPOSER, EXECUTOR, AUDITOR = "proposer", "executor", "auditor"
+
+# Who writes what, besides the domain records. REVIEWERS stands for all of them.
+REVIEWERS = "reviewers"
+WRITTEN_BY: Dict[str, List[str]] = {
+    "Decision": [PROPOSER], "Outcome": [PROPOSER], "Lesson": [PROPOSER],
+    "Review": [REVIEWERS], "Objection": [REVIEWERS],
+}
+SENT_BY: Dict[str, List[str]] = {
+    "DecisionProposed": [PROPOSER], "DecisionFinalized": [PROPOSER], "OutcomeRecorded": [PROPOSER], "LessonRecorded": [PROPOSER],
+    "ReviewSubmitted": [REVIEWERS], "ObjectionRaised": [REVIEWERS], "AgentMessage": [PROPOSER, REVIEWERS],
+    "ActionOrder": [PROPOSER], "ActionResult": [EXECUTOR],
+}
+# Everybody else's notifications are open to all who are in the execution
+HEARD_BY: Dict[str, List[str]] = {"ActionOrder": [EXECUTOR], "ActionResult": [PROPOSER]}
+
 APPROVE, REJECT, CONCERN = "APPROVE", "REJECT", "CONCERN"
 PROPOSED, APPROVED, BLOCKED, REJECTED = "PROPOSED", "APPROVED", "BLOCKED", "REJECTED"
 OPEN, RESOLVED = "OPEN", "RESOLVED"
