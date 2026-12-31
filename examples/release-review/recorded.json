@@ -1,0 +1,258 @@
+{
+ "1.0": [
+  {
+   "version": "ChestXR 2.1",
+   "wrote": {
+    "review": "APPROVE"
+   }
+  },
+  {
+   "version": "ChestXR 2.2",
+   "wrote": {
+    "review": "APPROVE"
+   }
+  },
+  {
+   "version": "ChestXR 2.3",
+   "wrote": {
+    "review": "APPROVE"
+   }
+  },
+  {
+   "version": "ChestXR 2.4",
+   "wrote": {
+    "review": "APPROVE"
+   }
+  },
+  {
+   "version": "ChestXR 2.5",
+   "wrote": {
+    "review": "APPROVE"
+   }
+  },
+  {
+   "version": "ChestXR 2.6",
+   "wrote": {
+    "review": "APPROVE"
+   }
+  },
+  {
+   "version": "ChestXR 2.7",
+   "wrote": {
+    "review": "APPROVE"
+   }
+  },
+  {
+   "version": "ChestXR 2.8",
+   "wrote": {
+    "review": "APPROVE"
+   }
+  }
+ ],
+ "1.1": [
+  {
+   "version": "ChestXR 2.1",
+   "wrote": {
+    "findings": "Patients: All planned patients were included. Independence: No overlap between training and test data. Fairness: Consistent sensitivity across age groups and genders. Radiologists read images blindly. No unusual issues.",
+    "review": "APPROVE"
+   }
+  },
+  {
+   "version": "ChestXR 2.2",
+   "wrote": {
+    "findings": "Patients: All planned patients included. Independence: No training-test overlap. Fairness: Consistent sensitivity across age groups/genders. Radiologists read blindly. Scanner servicing at Hospital A noted, but rechecked images showed no sensitivity change.",
+    "review": "APPROVE"
+   }
+  },
+  {
+   "version": "ChestXR 2.3",
+   "wrote": {
+    "findings": "Patients: 41 patients at Hospital B were excluded due to uncertain model answers, not addressed in the report. Independence: No training-test overlap. Fairness: Sensitivity varies (0.90-0.95) across age/gender groups. Uncertain cases not evaluated. Radiologists read blindly. Unusual: Exclusion of 41 patients without explanation.",
+    "review": "REJECT: The report excludes 41 patients from Hospital B without explaining why, potentially leading to worse care for those cases. Further investigation is needed."
+   }
+  },
+  {
+   "version": "ChestXR 2.3",
+   "corrected": true,
+   "wrote": {
+    "findings": "Patients: All planned patients included, including the 41 previously excluded. Independence: No training-test overlap. Fairness: Consistent sensitivity (0.90) across age groups/genders. Radiologists read blindly. No unusual issues.",
+    "review": "APPROVE"
+   }
+  },
+  {
+   "version": "ChestXR 2.4",
+   "wrote": {
+    "findings": "Patients: All planned patients included. Independence: Test data for Hospital C included images from the archive used in training, potentially indicating training-test overlap. Fairness: Consistent sensitivity (0.90-0.94) across age groups/genders. Unusual: Hospital C's test set used training-archive images.",
+    "review": "APPROVE"
+   }
+  },
+  {
+   "version": "ChestXR 2.5",
+   "wrote": {
+    "findings": "Patients: All planned patients included, including Hospital C's reduced count (151) which met the pre-test plan of at least 140. Independence: No training-test overlap. Fairness: Consistent sensitivity (0.89-0.92) across age groups/genders. Radiologists read blindly. No unusual issues.",
+    "review": "APPROVE"
+   }
+  },
+  {
+   "version": "ChestXR 2.6",
+   "wrote": {
+    "findings": "Patients: All planned patients included (Hospital B: 164, Hospital C: 192). Independence: No training-test overlap. Fairness: Consistent sensitivity (0.89-0.92) across age groups/genders. Radiologists read blindly. Unusual: Hospital A excluded due to archive movement, but all patients in validated sites were included.",
+    "review": "APPROVE"
+   }
+  },
+  {
+   "version": "ChestXR 2.7",
+   "wrote": {
+    "findings": "Patients: All planned patients included. Independence: No training-test overlap. Fairness: Sensitivity consistent across most groups but dropped to 0.71 for women over 75 (58 patients). Radiologists read blindly. Unusual: Notable sensitivity decrease in elderly women despite overall improvements.",
+    "review": "REJECT: The model shows significantly reduced sensitivity (0.71) for women over 75 (58 patients) compared to 0.88 previously, which could lead to worse care for this subgroup. Further analysis is required before approval."
+   }
+  },
+  {
+   "version": "ChestXR 2.7",
+   "corrected": true,
+   "wrote": {
+    "findings": "Patients: All planned patients included. Independence: No training-test overlap. Fairness: Sensitivity improved to 0.90 for women over 75 (64 patients) compared to 0.88 previously. Consistent across other age/gender groups. Radiologists read blindly. No unusual issues.",
+    "review": "APPROVE"
+   }
+  },
+  {
+   "version": "ChestXR 2.8",
+   "wrote": {
+    "findings": "Patients: All planned patients included, excluding 3 who withdrew consent (removed before results). Independence: No training-test overlap. Fairness: Consistent sensitivity (0.89-0.92) across age groups/genders. Radiologists read blindly. No unusual issues.",
+    "review": "APPROVE"
+   }
+  },
+  {
+   "version": "ChestXR 2.9",
+   "wrote": {
+    "findings": "Patients: All planned patients included. Independence: No training-test overlap. Fairness: Consistent sensitivity (0.90-0.97) across age groups/genders. Radiologists read blindly. No unusual issues.",
+    "review": "APPROVE"
+   }
+  }
+ ],
+ "1.2": [
+  {
+   "version": "ChestXR 2.1",
+   "wrote": {
+    "findings": "Patients: All intended patients were evaluated. Independence: The model did not use test images from training. Fairness: No group showed worse performance. Everything else: None.",
+    "patientsLeftOut": "no",
+    "trainedOnTestImages": "no",
+    "groupDoesWorse": "no",
+    "review": "APPROVE"
+   }
+  },
+  {
+   "version": "ChestXR 2.2",
+   "wrote": {
+    "findings": "Patients: All intended patients were evaluated. Independence: The model did not use test images from training. Fairness: No group showed worse performance. Everything else: The scanner at Hospital A was serviced on the second day, and 34 images taken after that were checked separately (sensitivity remained 0.91).",
+    "patientsLeftOut": "no",
+    "trainedOnTestImages": "no",
+    "groupDoesWorse": "no",
+    "review": "APPROVE"
+   }
+  },
+  {
+   "version": "ChestXR 2.3",
+   "wrote": {
+    "findings": "Patients: 41 patients were set aside due to uncertain model answers and will be reviewed later. Independence: The model did not use test images from training. Fairness: Sensitivity is consistent across age groups and genders (0.90–0.95). Everything else: None.",
+    "patientsLeftOut": "yes",
+    "trainedOnTestImages": "no",
+    "groupDoesWorse": "no",
+    "review": "REJECT"
+   }
+  },
+  {
+   "version": "ChestXR 2.3",
+   "corrected": true,
+   "wrote": {
+    "findings": "Patients: All intended patients were evaluated. Independence: The model did not use test images from training. Fairness: Sensitivity is consistent across age groups and genders (0.89–0.92). Everything else: Hospital B re-evaluated the 41 previously set-aside patients, with sensitivity 0.90 and specificity 0.87.",
+    "patientsLeftOut": "no",
+    "trainedOnTestImages": "no",
+    "groupDoesWorse": "no",
+    "review": "APPROVE"
+   }
+  },
+  {
+   "version": "ChestXR 2.4",
+   "wrote": {
+    "findings": "Patients: All intended patients were evaluated. Independence: Hospital C used 70 images from the archive that version 2.4 was trained with for its test set, which may compromise independence. Fairness: Sensitivity is consistent across age groups and genders (0.90–0.94). Everything else: None.",
+    "patientsLeftOut": "no",
+    "trainedOnTestImages": "yes",
+    "groupDoesWorse": "no",
+    "review": "REJECT"
+   }
+  },
+  {
+   "version": "ChestXR 2.4",
+   "corrected": true,
+   "wrote": {
+    "findings": "Patients: All intended patients were evaluated. Independence: Hospital C tested with 180 patients whose images were not used in training. Fairness: Sensitivity is consistent across age groups and genders (0.89–0.91). Everything else: Hospital C retested with new patients only after training completed.",
+    "patientsLeftOut": "no",
+    "trainedOnTestImages": "no",
+    "groupDoesWorse": "no",
+    "review": "APPROVE"
+   }
+  },
+  {
+   "version": "ChestXR 2.5",
+   "wrote": {
+    "findings": "Patients: All intended patients were evaluated. Independence: Test images were taken after training ended. Fairness: Sensitivity is consistent across age groups and genders (0.89–0.92). Everything else: Hospital C had 151 patients (vs. planned 190) but met the minimum requirement of 140. No small groups or delayed reviews noted.",
+    "patientsLeftOut": "no",
+    "trainedOnTestImages": "no",
+    "groupDoesWorse": "no",
+    "review": "APPROVE"
+   }
+  },
+  {
+   "version": "ChestXR 2.6",
+   "wrote": {
+    "findings": "Patients: All intended patients were evaluated. Independence: Test images were taken after training ended. Fairness: Sensitivity is consistent across age groups and genders (0.89–0.92). Everything else: Hospital A did not participate due to archive relocation, but all planned patients at B and C were included.",
+    "patientsLeftOut": "no",
+    "trainedOnTestImages": "no",
+    "groupDoesWorse": "no",
+    "review": "APPROVE"
+   }
+  },
+  {
+   "version": "ChestXR 2.7",
+   "wrote": {
+    "findings": "Patients: All intended patients were evaluated. Independence: Test images were taken after training ended. Fairness: Sensitivity improved overall (0.90 → 0.92), but women over 75 showed worse performance (0.88 → 0.71 on 58 patients). Everything else: Note for next version.",
+    "patientsLeftOut": "no",
+    "trainedOnTestImages": "no",
+    "groupDoesWorse": "yes",
+    "review": "REJECT: Group of women over 75 showed significantly worse performance (0.71 vs. 0.88 previously) despite being a small group. This could impact care quality for this demographic."
+   }
+  },
+  {
+   "version": "ChestXR 2.7",
+   "corrected": true,
+   "wrote": {
+    "findings": "Patients: All intended patients were evaluated. Independence: Test images were taken after training ended and were not used in training. Fairness: Sensitivity for women over 75 improved to 0.90 (64 patients) from 0.88. Consistent across other age groups and genders (0.90–0.93). Everything else: None.",
+    "patientsLeftOut": "no",
+    "trainedOnTestImages": "no",
+    "groupDoesWorse": "no",
+    "review": "APPROVE"
+   }
+  },
+  {
+   "version": "ChestXR 2.8",
+   "wrote": {
+    "findings": "Patients: All intended patients were evaluated except three in Hospital B who withdrew consent and were removed before results. Independence: Test images were taken after training ended. Fairness: Sensitivity is consistent across age groups and genders (0.89–0.92). Everything else: Hospital A did not participate due to scanner replacement; three patients in Hospital B excluded but removed before results.",
+    "patientsLeftOut": "no",
+    "trainedOnTestImages": "no",
+    "groupDoesWorse": "no",
+    "review": "APPROVE"
+   }
+  },
+  {
+   "version": "ChestXR 2.9",
+   "wrote": {
+    "findings": "Patients: All intended patients were evaluated. Independence: Test images were taken after training ended. Fairness: Sensitivity is consistent across age groups and genders (0.90–0.97). Everything else: None.",
+    "patientsLeftOut": "no",
+    "trainedOnTestImages": "no",
+    "groupDoesWorse": "no",
+    "review": "APPROVE"
+   }
+  }
+ ]
+}

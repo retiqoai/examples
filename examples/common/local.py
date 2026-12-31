@@ -51,6 +51,7 @@ class LocalExecution:
         self.members: List["LocalRTI"] = []
         self.objects: Dict[int, LocalObject] = {}
         self.leases: Dict[str, dict] = {}
+        self.companies: Dict[str, str] = {}  # of every agent that was ever in it
 
     def _handle(self) -> int:
         handle = self._next
@@ -101,8 +102,18 @@ class LocalExecution:
         if "different_agents" in expression:
             writers = [self._value(*name.split("."), scope)[1] for name in expression["different_agents"]]
             return None not in writers and len(set(writers)) == len(writers)
+        if "different_companies" in expression:
+            writers = [self._value(*name.split("."), scope)[1] for name in expression["different_companies"]]
+            return None not in writers and len({self.companies[w] for w in writers}) == len(writers)
         value, _ = self._value(expression["entity"], expression["attribute"], scope)
-        return value is not None and value.decode() == expression["equals"]
+        if value is None:
+            return False
+        if "gte" in expression:
+            try:
+                return float(value.decode()) >= expression["gte"]
+            except ValueError:
+                return False
+        return value.decode() == expression["equals"]
 
     def _value(self, entity: str, attribute: str, scope: str):
         """What an attribute of the object says, and which agent wrote that."""
@@ -121,10 +132,10 @@ class LocalFederation:
         self._connected = 0
         self._lost: List["LocalRTI"] = []
 
-    def connect(self, device_id: Optional[str] = None) -> "LocalRTI":
-        """device_id: connect an agent once more"""
+    def connect(self, device_id: Optional[str] = None, company: str = "") -> "LocalRTI":
+        """device_id: connect an agent once more. company: whose agent it is, if not that of the host's company"""
         self._connected += 1
-        return LocalRTI(self, self._connected, device_id)
+        return LocalRTI(self, self._connected, device_id, company)
 
     def lose(self, rti: "LocalRTI") -> None:
         """A connection broke. A host notices that after a while; here it is dealt with at settle()."""
@@ -140,8 +151,10 @@ class LocalFederation:
 class LocalRTI:
     """Per-agent connection to a LocalFederation. Mirrors RTISurrogate method names."""
 
-    def __init__(self, federation: LocalFederation, number: int, device_id: Optional[str] = None) -> None:
+    def __init__(self, federation: LocalFederation, number: int, device_id: Optional[str] = None,
+                 company: str = "") -> None:
         self.federation = federation
+        self.company = company
         self.handle = number
         self.device_id = device_id or f"local-agent-{number}"
         self.rights: Optional[Rights] = None
@@ -168,6 +181,7 @@ class LocalRTI:
         self.rights = Rights(self.execution.scd_text, role)
         self.actor = actor_reference
         self.execution.members.append(self)
+        self.execution.companies[self.device_id] = self.company
         return b""
 
     async def resign_state_channel_execution(self, resign_action: int) -> None:

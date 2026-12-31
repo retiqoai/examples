@@ -21,7 +21,7 @@ def test_every_example_has_a_schema():
 
 
 # These have records of their own instead of the shared memory model
-OWN_MODEL = {"payment-run", "two-suppliers"}
+OWN_MODEL = {"payment-run", "two-suppliers", "release-review"}
 
 
 @pytest.mark.parametrize("schema_path", [p for p in SCHEMAS if p.parent.name not in OWN_MODEL], ids=lambda p: p.parent.name)

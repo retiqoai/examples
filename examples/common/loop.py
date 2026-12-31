@@ -25,6 +25,7 @@ checks that the host and the executor stop it and that a newcomer finds the whol
 """
 import asyncio
 import json
+import sys
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -116,13 +117,16 @@ class RoundMetrics:
 
 async def run_loop(scenario: Scenario, example_dir: Path, offline: bool, use_memory: bool = True,
                    verbose: bool = True, conversation: bool = False,
-                   checks: Optional[Checks] = None) -> List[RoundMetrics]:
+                   checks: Optional[Checks] = None, guest: Optional["Guest"] = None) -> List[RoundMetrics]:
     """Run every case. With conversation=True the agents also talk to each other through
     RetiQo, and a listening agent prints the exchange as a transcript. With checks, what is
-    approved is also carried out, and the results of all checks are added to them."""
+    approved is also carried out, and the results of all checks are added to them. With a guest, another
+    company's agent takes a role of the contract, and the first decision waits for it."""
     say = print if verbose and not conversation else (lambda *_: None)
     header = print if verbose else (lambda *_: None)
-    session = ExecutionSession(example_dir, scenario.decision_prefix.lower(), offline)
+    session = ExecutionSession(example_dir, scenario.decision_prefix.lower(), offline,
+                               execution_name=guest.execution if guest else "")
+    session.guests = guest is not None
     policy = DecisionPolicy(required_roles={r.role for r in scenario.reviewers})
     metrics: List[RoundMetrics] = []
     acting: Optional[Acting] = None
@@ -141,6 +145,9 @@ async def run_loop(scenario: Scenario, example_dir: Path, offline: bool, use_mem
         for agent in session.agents:
             agent.memory.log = lambda *_: None  # the loop prints its own, shorter narration
 
+        if guest is not None:
+            await guest.arrive(proposer)
+
         for number, case in enumerate(scenario.cases, start=1):
             if scenario.swap_before_round and number == scenario.swap_before_round:
                 proposer = await _replace_proposer(session, scenario, proposer, acting, say, header, chat)
@@ -151,9 +158,12 @@ async def run_loop(scenario: Scenario, example_dir: Path, offline: bool, use_mem
                                   acting, use_memory, say, chat)
             metrics.append(row)
         if acting is not None:
-            header("\nAll decided. Now the proposer turns against the others, and a newcomer reads the record.")
+            header("\nAll decided. Now the proposer turns against the others"
+                   + (", and a newcomer reads the record." if guest is None else "."))
             await acting.attack(proposer, reviewers)
-            await acting.audit(proposer)
+            await acting.audit(proposer, None if guest is None else reviewers[0][0])
+        if guest is not None:
+            await guest.look_around(proposer)
         return metrics
     finally:
         if acting is not None and acting.executor is not None:
@@ -428,8 +438,10 @@ class Acting:
         if not await desk.take(desk.sheets[sheet], field_of(role)):
             raise AttributeNotOwned("the field stays with its owner")
 
-    async def audit(self, proposer: Agent) -> None:
-        """An agent that joins last has to find everything, whoever wrote it and is gone by now."""
+    async def audit(self, proposer: Agent, reader: Optional[Agent] = None) -> None:
+        """An agent that joins last has to find everything, whoever wrote it and is gone by now.
+
+        reader: if another company does the audit, one of the agents that are here already follows the leases instead."""
         checks, scenario = self.checks, self.scenario
         if self.predecessor:
             old, records = self.predecessor
@@ -449,7 +461,7 @@ class Acting:
                 info = json.loads(await proposer.rti.get_object_info(one))
                 checks.check("They still name their author", info["author"] == old.device_id, f"the host's word, not the record's")
 
-        auditor = await self.session.join("auditor", "Auditor", AUDITOR)
+        auditor = reader or await self.session.join("auditor", "Auditor", AUDITOR)
         auditor.memory.log = lambda *_: None
         class_name, attributes, _ = scenario.domain_record
         found = await DomainRecords(auditor, class_name, attributes + ["leaseId"]).open(write=False)
@@ -464,7 +476,7 @@ class Acting:
             await auditor.memory.wait_for(lambda _: complete())
         except TimeoutError:
             pass
-        checks.check("A newcomer finds the whole record", have.same_as(want) and found.records == self.records.records,
+        checks.check("A newcomer finds the whole record" if reader is None else f"{reader.name} has the whole record", have.same_as(want) and found.records == self.records.records,
                      f"{count(have)} of {count(want)} records and {len(found.records)} of {len(self.records.records)} {class_name} entries")
         differ = [m.agent_name for m in ledgers if not m.ledger.same_as(want)]
         checks.check("All agents hold the same record", not differ, ", ".join(differ) or f"{len(ledgers)} agents")
@@ -554,6 +566,51 @@ async def _review(scenario, case, agent: Agent, role: str, decision_id: str, ver
         await agent.memory.review(decision_id, role, APPROVE, "meets " + role + " rules")
         await chat.send(agent, proposer_name, "APPROVED",
                         f"v{version} approved. Checked: {', '.join(checks)}.", decision_id)
+
+
+class Guest:
+    """An agent of another company in one role of the contract. That company starts it, for example with retiqo-agent."""
+
+    def __init__(self, execution: str, role: str, wait_minutes: float) -> None:
+        self.execution, self.role, self.wait_minutes = execution, role, wait_minutes
+        self.device_id = ""  # who it is, once it is here
+
+    async def _here(self, agent: Agent) -> Optional[dict]:
+        us = json.loads(await agent.rti.get_self())["device_id"]
+        members = json.loads(await agent.rti.list_actors())
+        return next((m for m in members if m["role"] == self.role and m["device_id"] != us), None)
+
+    async def arrive(self, agent: Agent) -> None:
+        print(f"\nWaiting up to {self.wait_minutes:g} minutes for the {self.role}, whose company joins by this name of the "
+              f"execution: {self.execution}", flush=True)
+        deadline = asyncio.get_running_loop().time() + self.wait_minutes * 60
+        while (member := await self._here(agent)) is None:
+            if asyncio.get_running_loop().time() > deadline:
+                raise TimeoutError(f"no {self.role} joined {self.execution} within {self.wait_minutes:g} minutes")
+            await asyncio.sleep(2)
+        print(f"{member['name']} is here" + (f", from {member['company']}" if member.get("company") else ""))
+        self.device_id = member["device_id"]
+
+    async def look_around(self, agent: Agent) -> None:
+        """Keep the execution open: with it, the records go."""
+        there = "still sees all records" if await self._here(agent) else "is not connected any more"
+        print(f"\nAll done. The {self.role} agent {there}. The records go when you end the execution.")
+        if sys.stdin.isatty():
+            # In a thread, so that the agents go on answering
+            await asyncio.to_thread(input, "Press Enter to end it ... ")
+
+
+async def run_with_guest(scenario: Scenario, example_dir: Path, guest: Guest) -> dict:
+    """The decisions once, with another company's agent in one of the roles. Only against a host."""
+    from .runtime import banner
+
+    checks = Checks()
+    banner(f"{scenario.title}: with an invited {guest.role}")
+    try:
+        await run_loop(scenario, example_dir, False, checks=checks, guest=guest)
+    except Exception as exc:
+        checks.broke_off(exc)
+    return {"checks": checks, "ok": checks.report(f"{scenario.title}: checks")}
 
 
 async def run_example(scenario: Scenario, example_dir: Path, offline: bool, conversation: bool = False) -> dict:

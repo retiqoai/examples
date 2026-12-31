@@ -54,6 +54,27 @@ python main.py             # against a RetiQo host: see the top-level README
 
 Against a host it takes two and a half to four minutes, and it needs the agents and the contract described in the [top-level README](../../README.md#running-against-a-retiqo-host).
 
+## With an auditor from another company
+
+`with_auditor.py` runs the same decisions without an auditor of its own. An invited company takes that role with an agent it runs itself.
+
+1. In the portal, open the contract and choose *Invite a company* with the role `auditor`. The other company accepts, creates an agent under *Joined* and downloads the setup file.
+2. The host company starts its side. It waits for the auditor before the first decision:
+
+   ```bash
+   python with_auditor.py --execution model-releases
+   ```
+3. The auditor's company sets up the [ready-made agent](https://github.com/retiqoai/retiqo_sdk/blob/main/retiqo/agent/README.md) and gives the same name of the execution when it is asked for it:
+
+   ```bash
+   retiqo-agent setup ~/Downloads/<setup file> --name "Auditor"
+   retiqo-agent start
+   ```
+
+The execution stays open until you press Enter, so that the auditor can look at everything.
+
+In [release-review](../release-review/), an invited company does not only read: a language model of its own decides.
+
 ## From approval to action
 
 Nothing happens because an agent says that it was approved. For each version of a decision there is a sign-off sheet with one field for each of the three reviewers, and by the contract only that reviewer's role may write it. The host issues a lease to `release_model` only to the role `proposer`, and only when all of them have signed and no agent has signed twice: that is the rule at the end of [`schema.scd`](schema.scd). The `model-registry` agent stands for the system that acts. It checks the lease, the terms and who signed, and then writes the `ModelRelease` with the `decisionId` and the `leaseId` that authorized it. Here the coordinator is not replaced politely: it crashes. Its standby lined up as the heir of its records beforehand, so when the host gives up on the connection, after about two minutes, the standby gets them. Without an heir the host would delete them.
@@ -81,6 +102,7 @@ Offline, leases carry no signature, so the check of the signature is reported as
 ## Files
 
 - `main.py`: the cases, the rules, and the replay without memory
+- `with_auditor.py`: the hosting side when another company is the auditor
 - `schema.scd`: the State Channel Definition (domain classes plus the shared memory classes, the sign-off sheet, the lease rule, and which role may write what)
 
 Each approved release writes a `ModelRelease` (production or shadow) carrying the `decisionId` that authorized it. The loop itself lives in [`examples/common/loop.py`](../common/loop.py), and what leads from an approval to an action in [`examples/common/clearing.py`](../common/clearing.py).

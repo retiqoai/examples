@@ -39,7 +39,7 @@ except ImportError:  # python-dotenv is optional
     pass
 
 from retiqo import RTIInternalError, RTISurrogate
-from retiqo.exceptions import ActorsCurrentlyJoined, StateChannelExecutionDoesNotExist
+from retiqo.exceptions import ActorsCurrentlyJoined, StateChannelExecutionAlreadyExists, StateChannelExecutionDoesNotExist
 
 from .actor import MemoryActor
 from .local import LocalFederation
@@ -103,13 +103,16 @@ class ExecutionSession:
     """Creates one execution and joins agents to it."""
 
     def __init__(self, example_dir: Path, execution_prefix: str, offline: bool,
-                 settings: Optional[Settings] = None, first_slot: int = 0) -> None:
-        """first_slot: where in devices.txt this execution's agents start, to run several at once."""
+                 settings: Optional[Settings] = None, first_slot: int = 0,
+                 execution_name: str = "") -> None:
+        """first_slot: where in devices.txt this execution's agents start, to run several at once.
+        execution_name: a fixed name instead of one that is new each time. Other companies join by it."""
         self.example = example_dir.name
         self.schema_text = (example_dir / "schema.scd").read_text()
-        self.execution_name = f"{execution_prefix}-{uuid.uuid4().hex[:8]}"
+        self.execution_name = execution_name or f"{execution_prefix}-{uuid.uuid4().hex[:8]}"
         self.offline = offline
         self.settings = settings or Settings()
+        self.guests = False  # whether agents of other companies may be in it
         self.agents: List[Agent] = []
         self._federation = LocalFederation() if offline else None
         self._created = False
@@ -126,15 +129,11 @@ class ExecutionSession:
         actor = MemoryActor(name)
         transport = None
         if self.offline:
-            rti = self._federation.connect(twin_of.device_id if twin_of else None)
-            public_key = b""
+            rti, public_key = self.connect_offline(twin_of.device_id if twin_of else None), b""
         else:
             rti, transport, public_key = await self.connect(name, self.slot_of(twin_of.name) if twin_of else None)
 
-        if not self._created:
-            await rti.create_state_channel_execution(
-                self.execution_name, self.schema_text if self.offline else self.settings.contract_id(self.example))
-            self._created = True
+        await self.create(rti)
 
         try:
             await self.join_as(rti, role, actor_type, public_key, actor)
@@ -150,6 +149,19 @@ class ExecutionSession:
         if twin_of is None:
             self.agents.append(agent)
         return agent
+
+    async def create(self, rti) -> None:
+        """Create the execution over this connection, unless that was done already."""
+        if self._created:
+            return
+        try:
+            await rti.create_state_channel_execution(
+                self.execution_name, self.schema_text if self.offline else self.settings.contract_id(self.example))
+        except StateChannelExecutionAlreadyExists:
+            raise NotSetUp(
+                f"{self.execution_name} is open already. If it is from an earlier run, wait a minute until that has closed "
+                "it, or end it on the portal's Overview page.") from None
+        self._created = True
 
     def slot_of(self, name: str) -> int:
         """Which agent of the pool this one is."""
@@ -245,13 +257,19 @@ class ExecutionSession:
                     print(f"destroy failed: {exc}")
                     return False
                 if not waiting:
-                    print("Waiting for the host to give up on agents that lost their connection, up to "
+                    print("Waiting for the invited agents to leave. They do that by themselves, once nobody of your company "
+                          "is there ..." if self.guests else
+                          "Waiting for the host to give up on agents that lost their connection, up to "
                           f"{LOST_AGENT_SECONDS // 60} minutes, to clean up.")
                 waiting = True
                 await asyncio.sleep(5)
             except Exception as exc:
                 print(f"destroy failed: {exc}")
                 return False
+
+    def connect_offline(self, device_id: Optional[str] = None, company: str = ""):
+        """Connect an agent to the simulation. Returns its RTI."""
+        return self._federation.connect(device_id, company)
 
     async def connect(self, name: str, slot: Optional[int] = None):
         """Connect the next agent of the pool to the host, or the one in this slot. Returns its RTI, its transport and its

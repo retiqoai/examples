@@ -40,10 +40,11 @@ From the offline runs. The scenarios are illustrative: the cases and rules are s
 | [performance-test](examples/performance-test/) | (benchmark) | How fast records reach other agents, and whether all of them do |
 | [payment-run](examples/payment-run/) | A month-end supplier payment run | Nothing: it tests a host. Leases, ownership, a crash and an attack, with a list of passed checks at the end |
 | [two-suppliers](examples/two-suppliers/) | One order that needs three companies | Nothing: it shows work between companies. A buyer and two suppliers, each with its own account, program and agent |
+| [release-review](examples/release-review/) | Whether a hospital can trust a new version of a medical model | Nothing: it shows where a language model is worth it. The rules are in the contract; an invited company's model reads each validation report and judges it |
 
 ## The shared state model
 
-Every example except payment-run and two-suppliers uses the same record types, defined once in [`examples/common/ledger.py`](examples/common/ledger.py) and declared in each `schema.scd`:
+Every example except payment-run, two-suppliers and release-review uses the same record types, defined once in [`examples/common/ledger.py`](examples/common/ledger.py) and declared in each `schema.scd`:
 
 | Record | Who may write it | Holds |
 |---|---|---|
@@ -162,6 +163,10 @@ Each run takes longer that way. Run the performance test alone if you want to us
 ### Three companies
 
 In the examples above, one company runs every agent. In [two-suppliers](examples/two-suppliers/) there are three: a buyer hosts the execution and invites two suppliers, who join with accounts, agents and programs of their own. Its settings are kept apart from the ones here, and [its README](examples/two-suppliers/README.md#set-it-up) takes each company through the portal. The soak test leaves it out.
+
+### A language model that decides
+
+The agents in the examples above follow rules, and rules need no model. In [release-review](examples/release-review/) the decision can't be written as a rule: is this validation report sound, or does it play down a problem? An invited company decides that with a model on its own hardware, and [its README](examples/release-review/README.md) shows how to set it up. The contract still enforces what can be a rule, whatever the model says. It has three versions, and `python examples/release-review/versions.py` shows what each one changed. The soak test leaves this example out as well.
 
 ### Soak test: an hour of work
 
